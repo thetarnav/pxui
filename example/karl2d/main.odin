@@ -198,6 +198,9 @@ render_ui :: proc () {
 
 			k2.draw_texture_fit(tex, k2_rect(src), dst, tint=v.tint)
 
+		case px.Draw_External_Texture:
+			// The example renderer has no external texture token registry.
+
 		case px.Draw_Layer:
 			if v.opacity < 1 {
 				// Reuse existing texture if available, otherwise create new

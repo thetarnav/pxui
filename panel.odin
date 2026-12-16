@@ -95,6 +95,16 @@ nine_slice :: proc (
 background_color :: proc (color: Color, h: Element_Handle = {}) {
 	draw_color({size=FILL}, color, h)
 }
+background_external_texture :: proc (
+	token: uintptr,
+	size: Vec2i,
+	fit: Texture_Fit = .Contain,
+	tint: Color = WHITE,
+	h: Element_Handle = {},
+) {
+	if token == 0 || size.x <= 0 || size.y <= 0 do return
+	draw_external_texture({size=FILL}, {token=token, size=size, fit=fit, tint=tint}, h)
+}
 background_texture :: proc (
 	tex:  ^Texture,
 	src:  Maybe(Rect) = nil,

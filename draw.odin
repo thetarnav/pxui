@@ -24,6 +24,7 @@ Draw_Command :: struct {
 
 Draw_Variant :: union {
 	Draw_Texture,
+	Draw_External_Texture,
 	Draw_Color,
 	Draw_Scissor,
 	Draw_Layer,
@@ -33,6 +34,17 @@ Draw_Color   :: Color
 Draw_Texture :: struct {
 	src:   Rect,
 	tex:   ^Texture,
+	tint:  Color,
+}
+Texture_Fit :: enum {
+	Contain,
+	Stretch,
+	Cover,
+}
+Draw_External_Texture :: struct {
+	token: uintptr,
+	size:  Vec2i,
+	fit:   Texture_Fit,
 	tint:  Color,
 }
 Draw_Scissor :: struct {reset: bool}
@@ -65,6 +77,13 @@ draw_get_last_frame :: proc (h: Draw_Request_Handle) -> (req: ^Draw_Request, ok:
 
 draw_color   :: proc (place: Placement, color: Color,      h: Element_Handle = {}) {draw({place=place, var=color},          h)}
 draw_tex     :: proc (place: Placement, tex: Draw_Texture, h: Element_Handle = {}) {draw({place=place, var=tex},            h)}
+draw_external_texture :: proc (
+	place: Placement,
+	texture: Draw_External_Texture,
+	h: Element_Handle = {},
+) {
+	draw({place=place, var=texture}, h)
+}
 draw_scissor :: proc (place: Placement,                    h: Element_Handle = {}) {draw({place=place, var=Draw_Scissor{}}, h)}
 
 @(private)
@@ -129,6 +148,9 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 			switch v in req.var {
 			case Draw_Texture:
 				_draw_tiled(cmds, v, dst)
+
+			case Draw_External_Texture:
+				append(cmds, Draw_Command{dst, v})
 
 			case Draw_Color:
 				append(cmds, Draw_Command{dst, v})
