@@ -14,15 +14,15 @@ run: atlas run-karl2d
 debug: atlas build-debug-karl2d
 
 run-karl2d:
-	odin run example/karl2d
+	odin run example/karl2d -out:build/karl2d
 
 build-debug-karl2d:
-	odin build example/karl2d -debug
+	odin build example/karl2d -out:build/karl2d -debug
 
 
 # Build and run the CLI/readline frontend for debugging.
 run-cli:
-	odin run example/cli
+	odin run example/cli -out:build/cli
 
 
 atlas: assets/atlas.png assets/atlas.odin
