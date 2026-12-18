@@ -773,8 +773,8 @@ element_hash :: proc (T: typeid, user_id: u64 = 0) -> u64 {
 	return hash_combine(type_id, user_id) if user_id > 0 else type_id
 }
 
-element_display_write  :: proc (i: ^int, buf: []byte, h: Element_Handle = {}, loc := #caller_location) -> bool {
-	el := element_get_or_curr(h, loc=loc)
+element_display_write  :: proc (i: ^int, buf: []byte, el: ^Element, loc := #caller_location) -> bool {
+	assert(el != nil, "Expected an element to format", loc=loc)
 
 	_ = runtime.write_rune(i, buf, '<') or_return
 
@@ -794,26 +794,26 @@ element_display_write  :: proc (i: ^int, buf: []byte, h: Element_Handle = {}, lo
 
 	return true
 }
-element_display_writer  :: proc (w: io.Writer, h: Element_Handle = {}, n_written: ^int = nil, loc := #caller_location) -> (n: int, err: io.Error) {
+element_display_writer  :: proc (w: io.Writer, el: ^Element, n_written: ^int = nil, loc := #caller_location) -> (n: int, err: io.Error) {
 	buf: [1024]byte; i: int
-	element_display_write(&i, buf[:], h, loc=loc)
+	element_display_write(&i, buf[:], el, loc=loc)
 	return io.write_full(w, buf[:i])
 }
-element_display_builder  :: proc (sb: ^strings.Builder, h: Element_Handle = {}, loc := #caller_location) -> int {
+element_display_builder  :: proc (sb: ^strings.Builder, el: ^Element, loc := #caller_location) -> int {
 	buf: [1024]byte; i: int
-	element_display_write(&i, buf[:], h, loc=loc)
+	element_display_write(&i, buf[:], el, loc=loc)
 	return strings.write_bytes(sb, buf[:i], loc=loc)
 }
 @(require_results)
-element_display_string :: proc (h: Element_Handle = {}, allocator := context.allocator, loc := #caller_location) -> (string, bool) #optional_ok {
+element_display_string :: proc (el: ^Element, allocator := context.allocator, loc := #caller_location) -> (string, bool) #optional_ok {
 	sb := strings.builder_make(allocator, loc=loc)
-	n := element_display_builder(&sb, h, loc=loc)
+	n := element_display_builder(&sb, el, loc=loc)
 	return strings.to_string(sb), n > 0
 }
 element_display :: proc {element_display_write, element_display_writer, element_display_builder, element_display_string}
-element_print :: proc (h: Element_Handle = {}, loc := #caller_location) {
+element_print :: proc (el: ^Element, loc := #caller_location) {
 	buf: [1024]byte; i: int
-	element_display_write(&i, buf[:], h, loc=loc)
+	element_display_write(&i, buf[:], el, loc=loc)
 	runtime.print_string(string(buf[:i]))
 }
 
@@ -921,7 +921,7 @@ element_find_child_assert :: proc ($T: typeid, h: Element_Handle = {}, loc := #c
 			}
 			buf: [1024]byte
 			i: int
-			element_display_write(&i, buf[:], h, loc)
+			element_display_write(&i, buf[:], element_get_or_curr(h, loc), loc)
 			_ = runtime.write_string(&i, buf[:], " requires a direct child of <")
 			_ = runtime.write_typeid(&i, buf[:], T)
 			_ = runtime.write_string(&i, buf[:], "> but not found")
