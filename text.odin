@@ -10,6 +10,16 @@ Font :: bmfont.Font
 
 default_font:       Font
 default_font_atlas: bmfont.Atlas
+default_font_token: Texture_Token
+
+// Returns borrowed built-in font pixels. Do not mutate or free them.
+default_font_atlas_pixels :: proc () -> (pixels: []RGBA, size: Vec2i) {
+	return default_font_atlas.pixels, Vec2i(default_font_atlas.size)
+}
+
+set_default_font_texture :: proc (token: Texture_Token) {
+	default_font_token = token
+}
 
 @init
 init_default_font :: proc "contextless" () {
@@ -155,9 +165,10 @@ draw_text :: proc (str: string, color: Color, origin: Vec2i = {0, 0}, cursor: ^V
 		using data := cast(^Data)context.user_ptr
 
 		draw_tex(to_placement(Rect(dst)), {
+			token = default_font_token,
 			src   = Rect(src),
+			fit   = .Fixed,
 			tint  = color,
-			tex   = (^Texture)(&default_font_atlas),
 		})
 	}
 }

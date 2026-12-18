@@ -6,6 +6,9 @@ package example
 
 import px ".."
 
+FONT_TEXTURE_TOKEN  :: px.Texture_Token(1)
+PANEL_TEXTURE_TOKEN :: px.Texture_Token(2)
+
 Vec2  :: px.Vec2f
 Vec2i :: px.Vec2i
 Rect  :: px.Rectf
@@ -71,7 +74,7 @@ ui :: proc (ws: Vec2i) {
 	px.panel()
 	px.padding(6, 12)
 	px.size_fill()
-	px.nine_slice(&px.atlas_texture, **px.atlas_textures[.Border_Square])
+	px.nine_slice(PANEL_TEXTURE_TOKEN, **px.atlas_textures[.Border_Square])
 
 	px.rect_cut(.V)
 	px.size_fill()
@@ -195,17 +198,17 @@ slider :: proc (value: ^f32, min: f32 = 0, max: f32 = 1, #any_int id: u64 = 0, l
 
 	{// Left bar
 		px.slider_bar()
-		px.nine_slice(&px.atlas_texture, **px.atlas_textures[.Slider_Bar_Fill])
+		px.nine_slice(PANEL_TEXTURE_TOKEN, **px.atlas_textures[.Slider_Bar_Fill])
 	}
 
 	{// Thumb
 		px.slider_thumb()
 		px.size_px(px.atlas_textures[.Slider_Thumb].src.size)
-		px.background_texture(&px.atlas_texture, px.atlas_textures[.Slider_Thumb].src)
+		px.background_texture(PANEL_TEXTURE_TOKEN, px.atlas_textures[.Slider_Thumb].src)
 	}
 
 	{// Rigth bar
 		px.slider_bar()
-		px.nine_slice(&px.atlas_texture, **px.atlas_textures[.Slider_Bar_Empty])
+		px.nine_slice(PANEL_TEXTURE_TOKEN, **px.atlas_textures[.Slider_Bar_Empty])
 	}
 }

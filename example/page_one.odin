@@ -15,7 +15,7 @@ page_one :: proc (
 
 		{
 			px.panel()
-			px.nine_slice(&px.atlas_texture, **px.atlas_textures[.Border_Rounded])
+			px.nine_slice(PANEL_TEXTURE_TOKEN, **px.atlas_textures[.Border_Rounded])
 
 			px.margin_right(4)
 
@@ -36,7 +36,7 @@ page_one :: proc (
 
 		{
 			px.panel()
-			px.nine_slice(&px.atlas_texture, **px.atlas_textures[.Border_Rounded])
+			px.nine_slice(PANEL_TEXTURE_TOKEN, **px.atlas_textures[.Border_Rounded])
 
 			count := counter()
 			px.padding(6, 4)

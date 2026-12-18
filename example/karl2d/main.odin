@@ -29,6 +29,8 @@ Rect  :: px.Rectf
 RGBA  :: px.RGBA
 Color :: px.Color
 
+texture_by_token: map[px.Texture_Token]k2.Texture
+
 time_now :: proc () -> f32 {
     @static start: time.Time
     if start == {} {
@@ -64,10 +66,18 @@ main :: proc () {
 	})
 
 	px.init()
+	texture_by_token = make(map[px.Texture_Token]k2.Texture)
+	font_pixels, font_size := px.default_font_atlas_pixels()
+	panel_pixels, panel_size := px.panel_atlas_image()
+	texture_by_token[app.FONT_TEXTURE_TOKEN] = k2.load_texture_from_bytes_raw(slice.reinterpret([]u8, font_pixels), **font_size, .RGBA_8_Norm)
+	texture_by_token[app.PANEL_TEXTURE_TOKEN] = k2.load_texture_from_bytes_raw(slice.reinterpret([]u8, panel_pixels), **panel_size, .RGBA_8_Norm)
+	px.set_default_font_texture(app.FONT_TEXTURE_TOKEN)
 
 	for step() {}
 
 	app.shutdown()
+	for _, texture in texture_by_token do k2.destroy_texture(texture)
+	delete(texture_by_token)
 	k2.shutdown()
 }
 
@@ -154,9 +164,6 @@ render_ui :: proc () {
 
 	ws := px.Vec2i(k2.get_screen_size())
 
-	@static
-	tex_map: map[^px.Texture]k2.Texture
-
 	Layer :: struct #all_or_none {tex: int, opacity: f32, offset: Vec2}
 	layers := make([dynamic]Layer, context.temp_allocator)
 
@@ -187,19 +194,16 @@ render_ui :: proc () {
 			k2.set_scissor_rect(dst if !v.reset else nil)
 
 		case px.Draw_Texture:
+			tex, has_texture := texture_by_token[v.token]
+			if !has_texture do continue
 			src := Rect{Vec2(v.src.pos), Vec2(v.src.size)}
-
-			tex, in_map := tex_map[v.tex]
-			if !in_map {
-				tex = k2.load_texture_from_bytes_raw(slice.reinterpret([]u8, v.tex.pixels),
-				                                     **v.tex.size, .RGBA_8_Norm)
-				tex_map[v.tex] = tex
+			dst_fit, src_fit, ok := px.texture_fit_rects({Vec2(cmd.dst.pos), Vec2(cmd.dst.size)}, src, v.fit)
+			if ok {
+				k2.draw_texture_fit(tex,
+					k2_rect(src_fit),
+					k2.rect_from_pos_size(Vec2(dst_fit.pos * PIXEL_SCALE), Vec2(dst_fit.size * PIXEL_SCALE)),
+					tint=v.tint)
 			}
-
-			k2.draw_texture_fit(tex, k2_rect(src), dst, tint=v.tint)
-
-		case px.Draw_External_Texture:
-			// The example renderer has no external texture token registry.
 
 		case px.Draw_Layer:
 			if v.opacity < 1 {

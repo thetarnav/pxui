@@ -24,28 +24,25 @@ Draw_Command :: struct {
 
 Draw_Variant :: union {
 	Draw_Texture,
-	Draw_External_Texture,
 	Draw_Color,
 	Draw_Scissor,
 	Draw_Layer,
 }
 
 Draw_Color   :: Color
+Texture_Token :: distinct u64 // user-owned handle; zero is unset
 Draw_Texture :: struct {
-	src:   Rect,
-	tex:   ^Texture,
+	token: Texture_Token,
+	src:   Rect, // source region in texels
+	fit:   Texture_Fit,
 	tint:  Color,
 }
 Texture_Fit :: enum {
-	Contain,
-	Stretch,
-	Cover,
-}
-Draw_External_Texture :: struct {
-	token: uintptr,
-	size:  Vec2i,
-	fit:   Texture_Fit,
-	tint:  Color,
+	Contain, // uniformly scale and center inside the destination
+	Cover,   // fill the destination with a centered crop of the source
+	Stretch, // fill the destination without preserving aspect ratio
+	Repeat,  // keep original pixel size and aspect ratio, repeat and crop at the right/bottom
+	Fixed,   // keep original pixel size, anchored at top-left and clipped when needed
 }
 Draw_Scissor :: struct {reset: bool}
 Draw_Layer   :: struct {opacity: f32}
@@ -77,25 +74,47 @@ draw_get_last_frame :: proc (h: Draw_Request_Handle) -> (req: ^Draw_Request, ok:
 
 draw_color   :: proc (place: Placement, color: Color,      h: Element_Handle = {}) {draw({place=place, var=color},          h)}
 draw_tex     :: proc (place: Placement, tex: Draw_Texture, h: Element_Handle = {}) {draw({place=place, var=tex},            h)}
-draw_external_texture :: proc (
-	place: Placement,
-	texture: Draw_External_Texture,
-	h: Element_Handle = {},
-) {
-	draw({place=place, var=texture}, h)
-}
 draw_scissor :: proc (place: Placement,                    h: Element_Handle = {}) {draw({place=place, var=Draw_Scissor{}}, h)}
 
 @(private)
 _draw_tiled :: proc (cmds: ^[dynamic]Draw_Command, tex: Draw_Texture, dst: Rect) {
 	f, d := tex.src.size, dst.size
+	if tex.token == 0 || f.x <= 0 || f.y <= 0 || d.x <= 0 || d.y <= 0 do return
 	for y := 0; y < d.y; y += f.y {
 	for x := 0; x < d.x; x += f.x {
 		clip := la.min(f, d - {x, y})
-		tex := tex
-		tex.src.size = clip
-		append(cmds, Draw_Command{{dst.pos + {x, y}, clip}, tex})
+		tile := tex
+		tile.src.size = clip
+		tile.fit = .Fixed
+		append(cmds, Draw_Command{{dst.pos + {x, y}, clip}, tile})
 	}}
+}
+
+// Returns centered destination/source rectangles for scaled modes.
+// Fixed crops from the source's top-left;
+// Repeat is expanded by get_draw_commands.
+texture_fit_rects :: proc (dst, src: Rectf, fit: Texture_Fit) -> (draw_dst, draw_src: Rectf, ok: bool) {
+	if dst.size.x <= 0 || dst.size.y <= 0 || src.size.x <= 0 || src.size.y <= 0 do return
+	draw_dst, draw_src = dst, src
+	switch fit {
+	case .Stretch:
+	case .Fixed:
+		size := la.min(dst.size, src.size)
+		draw_dst.size, draw_src.size = size, size
+	case .Contain, .Cover:
+		scale_x, scale_y := dst.size.x / src.size.x, dst.size.y / src.size.y
+		scale := min(scale_x, scale_y) if fit == .Contain else max(scale_x, scale_y)
+		if fit == .Contain {
+			draw_dst.size = src.size * scale
+			draw_dst.pos = dst.pos + (dst.size-draw_dst.size)*0.5
+		} else {
+			draw_src.size = dst.size / scale
+			draw_src.pos = src.pos + (src.size-draw_src.size)*0.5
+		}
+	case .Repeat:
+		return
+	}
+	return draw_dst, draw_src, true
 }
 
 get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
@@ -147,10 +166,17 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 
 			switch v in req.var {
 			case Draw_Texture:
-				_draw_tiled(cmds, v, dst)
-
-			case Draw_External_Texture:
-				append(cmds, Draw_Command{dst, v})
+				if v.token == 0 || v.src.size.x <= 0 || v.src.size.y <= 0 || dst.size.x <= 0 || dst.size.y <= 0 do continue
+				if v.fit == .Repeat {
+					_draw_tiled(cmds, v, dst)
+				} else if v.fit == .Fixed {
+					fixed := v
+					dst.size = la.min(dst.size, v.src.size)
+					fixed.src.size = dst.size
+					append(cmds, Draw_Command{dst, fixed})
+				} else {
+					append(cmds, Draw_Command{dst, v})
+				}
 
 			case Draw_Color:
 				append(cmds, Draw_Command{dst, v})
