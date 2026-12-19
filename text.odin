@@ -1,39 +1,9 @@
 package pxui
 
-import "base:runtime"
 import "core:strings"
 import "core:fmt"
 
 import "./bmfont"
-
-Font :: bmfont.Font
-
-default_font:       Font
-default_font_atlas: bmfont.Atlas
-default_font_token: Texture_Token
-
-// Returns borrowed built-in font pixels. Do not mutate or free them.
-default_font_atlas_pixels :: proc () -> (pixels: []RGBA, size: Vec2i) {
-	return default_font_atlas.pixels, Vec2i(default_font_atlas.size)
-}
-
-set_default_font_texture :: proc (token: Texture_Token) {
-	default_font_token = token
-}
-
-@init
-init_default_font :: proc "contextless" () {
-	context = runtime.default_context()
-	default_font, default_font_atlas, _ = bmfont.load_json_bytestream(#load("./assets/monogram.json", string))
-	default_font.spacing = 1
-}
-
-@fini
-fini_default_font :: proc "contextless" () {
-	context = runtime.default_context()
-	bmfont.destroy_font(default_font)
-	delete(default_font_atlas.pixels)
-}
 
 Text :: struct {}
 
@@ -83,8 +53,9 @@ _paragraph_layout :: proc () {
 	mw := element_inner_bounds(el, Axis.X)
 	if mw <= 0 do return
 
-	lh := bmfont.line_height(default_font)
-	sw := bmfont.space_width(default_font)
+	font := get_default_font()
+	lh := bmfont.line_height(font)
+	sw := bmfont.space_width(font)
 
 	offset_top: int
 	line_start: int
@@ -98,7 +69,7 @@ _paragraph_layout :: proc () {
 		case ' ', '\n':
 			if state == .Word {
 
-				word_width := bmfont.measure_text(default_font, str[word_start:i]).x
+				word_width := bmfont.measure_text(font, str[word_start:i]).x
 				line_width += word_width
 				if line_width > mw {
 					draw_text(str[line_start:word_end], color, origin={0, offset_top})
@@ -135,7 +106,7 @@ _paragraph_layout :: proc () {
 	}
 
 	if state == .Word {
-		line_width += bmfont.measure_text(default_font, str[word_start:len(str)]).x
+		line_width += bmfont.measure_text(font, str[word_start:len(str)]).x
 		if line_width > mw {
 			draw_text(str[line_start:word_end], color, origin={0, offset_top})
 			offset_top += lh
@@ -157,7 +128,7 @@ draw_text :: proc (str: string, color: Color, origin: Vec2i = {0, 0}, cursor: ^V
 	data := Data{color}
 	context.user_ptr = &data
 
-	bounds := bmfont.draw_text(str, default_font, cb, origin=origin, cursor=cursor)
+	bounds := bmfont.draw_text(str, get_default_font(), cb, origin=origin, cursor=cursor)
 
 	return Vec2i(bounds.size)
 
@@ -165,7 +136,7 @@ draw_text :: proc (str: string, color: Color, origin: Vec2i = {0, 0}, cursor: ^V
 		using data := cast(^Data)context.user_ptr
 
 		draw_tex(to_placement(Rect(dst)), {
-			token = default_font_token,
+			token = get_default_font_texture(),
 			src   = Rect(src),
 			fit   = .Fixed,
 			tint  = color,

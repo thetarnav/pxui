@@ -50,8 +50,8 @@ frame :: proc (
 ) -> bool {
 	px.trace("app.frame()")
 
+	px.frame_set_input(input)
 	px.frame_begin()
-	px.ctx.frame_input = input
 
 	ui(ws)
 	px.frame_end()
@@ -140,7 +140,6 @@ ui :: proc (ws: Vec2i) {
 		px.panel()
 		px.size_fill()
 		px.margin(2)
-		// TODO: grabbed state (even when mouse is outside)
 		if px.is_hovered() || grabbed {
 			px.background_color({250, 220, 180, 255})
 		} else {

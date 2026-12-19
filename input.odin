@@ -27,7 +27,7 @@ checkbox_begin :: proc (state: ^bool = nil, #any_int id: u64 = 0, loc := #caller
 	}
 }
 checkbox_end :: proc (state: ^bool = nil, #any_int id: u64 = 0, loc := #caller_location) {
-	assert(element_hash(typeid_of(Checkbox), id) == element_curr().hash, loc=loc)
+	assert(element_matches(Checkbox, id, loc=loc), loc=loc)
 	element_pop()
 }
 @(deferred_in=checkbox_end)
@@ -59,7 +59,7 @@ radio_group_begin :: proc (value: ^int = nil, #any_int id: u64 = 0, loc := #call
 	s.ptr = value if value != nil else &s.index
 }
 radio_group_end :: proc (state: ^int = nil, #any_int id: u64 = 0, loc := #caller_location) {
-	assert(element_hash(typeid_of(Radio_Group), id) == element_curr().hash, loc=loc)
+	assert(element_matches(Radio_Group, id, loc=loc), loc=loc)
 	element_pop()
 }
 @(deferred_in=radio_group_end)
@@ -87,7 +87,7 @@ radio_begin :: proc (index: int, #any_int id: u64 = 0, loc := #caller_location) 
 	}
 }
 radio_end :: proc (index: int, #any_int id: u64 = 0, loc := #caller_location) {
-	assert(element_hash(typeid_of(Radio), id) == element_curr().hash, loc=loc)
+	assert(element_matches(Radio, id, loc=loc), loc=loc)
 	element_pop()
 }
 @(deferred_in=radio_end)
@@ -117,8 +117,7 @@ Slider :: struct {
 	value:    f32,
 	min, max: f32,
 	axis:     Axis,
-	dragging: bool,
-	offset:   f32,
+	drag_offset: f32,
 }
 
 Slider_Thumb  :: struct {}
@@ -193,33 +192,35 @@ slider_begin :: proc (
 		thumb, _, _ := element_find_child(Slider_Thumb, loc=slider.loc)
 		thumb_w     := element_bounds(thumb, axis, loc=slider.loc) if thumb != nil else 0
 		avail_w     := element_inner_bounds(slider, axis, loc=slider.loc)-thumb_w
-		thumb_p     := int(math.remap_clamped(s.ptr^, min, max, 0, f32(avail_w)))
-		sl_pos      := element_screen_pos(slider, axis, loc=slider.loc)
-		mouse       := mouse_pos()[axis]
+		if avail_w <= 0 do return
+		track_start := f32(element_screen_pos(slider, axis, loc=slider.loc))
+		thumb_h := thumb.handle if thumb != nil else Element_Handle{}
 
-		// Start dragging if pressed on the thumb or anywhere on the track
-		if thumb != nil && is_press_in(.Left, thumb) {
-			dragging = true
-			offset   = f32(mouse - sl_pos - thumb_p) - f32(thumb_w)/2
-		} else if is_press_in(.Left, slider) {
-			dragging = true
-			offset   = 0
-		}
+		for delivery in pointer_events() {
+			if delivery.button != .Left do continue
+			if delivery.target != slider.handle && delivery.target != thumb_h do continue
 
-		if is_released() {
-			dragging = false
-			offset   = 0
-		}
-
-		if dragging {
-			p := f32(mouse - sl_pos) - f32(thumb_w)/2 - offset
-			ptr^ = math.remap_clamped(p, 0, f32(avail_w), min, max)
+			pointer: f32
+			switch e in delivery.event {
+			case Pointer_Down:
+				pointer = f32(e.pos[axis])
+				if delivery.target == thumb_h {
+					thumb_pos := f32(element_screen_pos(thumb, axis, loc=slider.loc))
+					drag_offset = pointer - thumb_pos
+					continue
+				}
+				drag_offset = f32(thumb_w)/2
+			case Pointer_Move: pointer = f32(e.pos[axis])
+			case Pointer_Up: pointer = f32(e.pos[axis])
+			case Pointer_Cancel: continue
+			}
+			ptr^ = math.remap_clamped(pointer-track_start-drag_offset, 0, f32(avail_w), min, max)
 		}
 	}, loc=loc)
 }
 slider_end :: proc (value: ^f32 = nil, min: f32 = 0, max: f32 = 1, axis: Axis = .X, #any_int id: u64 = 0, loc := #caller_location) {
 	_ = value; _ = min; _ = max; _ = axis
-	assert(element_hash(typeid_of(Slider), id) == element_curr().hash, loc=loc)
+	assert(element_matches(Slider, id, loc=loc), loc=loc)
 	element_pop()
 }
 @(deferred_in=slider_end)
@@ -237,13 +238,14 @@ slider_value :: proc () -> f32 {
 // Optional: slider thumb (must be child of the slider).
 slider_thumb_begin :: proc (loc := #caller_location) {
 	element_push(Slider_Thumb, loc=loc)
+	pointer_capture_button(.Left)
 	s := element_parent_state(Slider)
 	size_fill()
 	center(perp(s.axis))
 	position_absolute()
 }
 slider_thumb_end :: proc (loc := #caller_location) {
-	assert(typeid_of(Slider_Thumb) == element_curr(loc).type, loc=loc)
+	assert(element_matches(Slider_Thumb, loc=loc), loc=loc)
 	element_pop()
 }
 @(deferred_in=slider_thumb_end)
@@ -259,7 +261,7 @@ slider_button_begin :: proc (dir: int, #any_int id: u64 = 0, loc := #caller_loca
 }
 slider_button_end :: proc (dir: int, #any_int id: u64 = 0, loc := #caller_location) {
 	_ = dir
-	assert(element_hash(typeid_of(Slider_Button), id) == element_curr().hash, loc=loc)
+	assert(element_matches(Slider_Button, id, loc=loc), loc=loc)
 	element_pop()
 }
 @(deferred_in=slider_button_end)
@@ -281,13 +283,14 @@ slider_button_clicked :: proc () -> bool {
 // Optional: bar between thumb and buttons (must be children of the slider).
 slider_bar_begin :: proc (loc := #caller_location) {
 	element_push(Slider_Bar, loc=loc)
+	non_interactable()
 	s := element_parent_state(Slider)
 	size_fill()
 	center(perp(s.axis))
 	position_absolute()
 }
 slider_bar_end :: proc (loc := #caller_location) {
-	assert(element_hash(typeid_of(Slider_Bar)) == element_curr(loc).hash, loc=loc)
+	assert(element_matches(Slider_Bar, 0, loc=loc), loc=loc)
 	element_pop()
 }
 @(deferred_in=slider_bar_end)

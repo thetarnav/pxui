@@ -52,7 +52,6 @@ page_three :: proc () {
 				{px.panel()
 					px.size_fill()
 					px.margin(2)
-					// TODO: grabbed state (even when mouse is outside)
 					if px.is_hovered() || grabbed {
 						px.background_color({250, 220, 180, 255})
 					} else {

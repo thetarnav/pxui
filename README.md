@@ -2,6 +2,18 @@
 
 PXUI is a pixel-art focused and Aseprite-inspired Odin UI library. It offers an immediate-mode API, layout, text and texture primitives, and React-like layout/effect hooks used by its built-in components. It can be used with any rendering backend; see `example/` for the Karl2D frontend.
 
+## Pointer input
+
+Call `px.frame_set_input(...)` with `Frame_Input` (time, wheel, and initial mouse position) **before** calling `px.frame_begin()`. Queue pointer downs, moves, ups, and cancellations with `px.pointer_push` between frames. Events are processed in order at `frame_begin` against the last completed layout, so a press targets what was drawn, not the position of the pointer at the end of the frame. Use PxUI coordinates for both positions and deltas. Send `Pointer_Cancel{}` on window focus loss; a captured element that leaves the tree also loses capture without producing a release or click.
+
+The topmost hit element captures the button until release or cancellation. Use `pointer_is_pressed`, `pointer_is_held`, `pointer_delta`, and `pointer_is_released` on that element. `is_pressed` reports a routed down. `is_clicked` (also `pointer_is_clicked`) reports a release only when both the press and release hit that same element. A release outside still goes to the capture owner but does not click. Use `is_click_in` to include clicks on descendants and `is_press_outside` for press-to-dismiss interactions. Use `scrollbar_is_dragging` on a scrollbar or thumb to style it while it owns a drag, even when it is not hovered. `is_released` is scoped to the capture owner; use `mouse_is_released` for the global snapshot. To distinguish multiple transitions of the same kind in one frame, read `pointer_events()` while building the frame instead of using boolean queries.
+
+Use `pointer_capture_button(.Left)` to let a thumb own a press over its decorative descendants. Use `pointer_capture_owner(.Left)` to query the current owner. A parent can opt into `pointer_capture_descendants(.Pan)` while building its subtree. If the host includes `.Pan` in `Pointer_Down.modifiers`, that parent takes the press ahead of its descendants, but not ahead of an overlapping sibling. The binding is host policy; PxUI does not read Space or any other key.
+
+The Karl2D example uses snapshots: it supplies `mouse_pos` and `mouse_down` through `frame_set_input`, without pushing events. PxUI compares each sample with the previous one and still routes a drag to its owner. For example, if the button is up at frame A, you press **and release** it over a button before frame B, and it is up again at frame B, the snapshots are `up → up`: PxUI sees no click. With `pointer_push`, PxUI receives both `Down` and `Up` and reports the click in frame B. Both modes also run through the same headless suite (`make test`). Once `pointer_push` is used, do not mix it with button snapshots.
+
+See [Pointer input and capture](docs/pointer.md) for the routing model and procedure reference, and [Contributing](CONTRIBUTING.md) for the public API boundary.
+
 ## Renderer texture handoff
 
 PxUI does not own renderer textures. A renderer keeps a registry from its own nonzero `Texture_Token` values (`distinct u64`) to backend resources and handles `Draw_Texture` commands. Each command provides an atlas `src` rectangle, a `fit` mode (`.Contain`, `.Cover`, `.Stretch`, `.Repeat`, or `.Fixed`), and a tint. Repeat is expanded into top-left-anchored, clipped `.Fixed` commands by `get_draw_commands`; scaled modes retain their source rectangle for the renderer. `texture_fit_rects(dst, src, fit)` provides backend-neutral centered fit math for `.Contain` and `.Cover` while preserving fractional atlas coordinates.

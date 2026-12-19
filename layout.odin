@@ -38,7 +38,7 @@ stack_begin :: proc (axis: Axis = .V, gap: int = 0, #any_int id: u64 = 0, loc :=
 	layout(axis, stack_update_layout)
 }
 stack_end :: proc (axis: Axis = .V, gap: int = 0, #any_int id: u64 = 0, loc := #caller_location) {
-	assert(element_hash(typeid_of(Stack), id) == element_curr(loc).hash, loc=loc)
+	assert(element_matches(Stack, id, loc=loc), loc=loc)
 	element_pop()
 }
 @(deferred_in=stack_end)
@@ -134,7 +134,7 @@ flex_begin :: proc (axis: Axis = .H, gap: Vec2i = 0, #any_int id: u64 = 0, loc :
 	layout(perp(axis), flex_update_layout, deps={axis, perp(axis)})
 }
 flex_end :: proc () {
-	assert(typeid_of(Flex) == element_curr().type)
+	assert(element_matches(Flex))
 	element_pop()
 }
 @(deferred_none=flex_end)
@@ -168,7 +168,7 @@ rect_cut_update_layout :: proc () {
 	child_id: Element_Handle
 	for child in each_element_layout_child(el, &child_id) {
 
-		if _, is_fill := child.size[ax].(Fill); is_fill {
+		if _, is_fill := element_size_rule(ax, child).(Fill); is_fill {
 			fills += 1
 		} else {
 			space_taken += element_bounds(child, ax)
@@ -185,7 +185,7 @@ rect_cut_update_layout :: proc () {
 		defer prev = child
 
 		// All fill-children divide the remaining space equally.
-		if _, is_fill := child.size[ax].(Fill); is_fill {
+		if _, is_fill := element_size_rule(ax, child).(Fill); is_fill {
 			space := (element_inner_bounds(el, ax) - space_taken) / fills
 			space_taken += space
 			fills -= 1
@@ -210,7 +210,7 @@ rect_cut_begin :: proc (axis: Axis = .H, gap: int = 0, #any_int id: u64 = 0, loc
 	layout_axis(axis, rect_cut_update_layout)
 }
 rect_cut_end :: proc (axis: Axis = .H, gap: int = 0, #any_int id: u64 = 0, loc := #caller_location) {
-	assert(element_hash(typeid_of(Rect_Cut), id) == element_curr().hash, loc=loc)
+	assert(element_matches(Rect_Cut, id, loc=loc), loc=loc)
 	element_pop()
 }
 @(deferred_in=rect_cut_end)
@@ -290,7 +290,7 @@ masonry_begin :: proc (cols: int, axis: Axis = .V, gap: Vec2i = 0, #any_int id: 
 	})
 }
 masonry_end :: proc (cols: int, axis: Axis = .V, gap: Vec2i = 0, #any_int id: u64 = 0, loc := #caller_location) {
-	assert(element_hash(typeid_of(Masonry), id) == element_curr().hash, loc=loc)
+	assert(element_matches(Masonry, id, loc=loc), loc=loc)
 	element_pop()
 }
 @(deferred_in=masonry_end)
@@ -318,7 +318,8 @@ scroll_area_begin :: proc (axis: Axis = .V, #any_int id: u64 = 0, loc := #caller
 		s    := element_state(Scroll_Area_Container,)
 		ax   := s.axis
 
-		content := element_get_assert(area.child_first)
+		content, ok := element_first_child(area)
+		if !ok do return
 
 		oh := element_inner_bounds(area, ax)
 		ih := element_bounds(content, ax)
@@ -329,7 +330,7 @@ scroll_area_begin :: proc (axis: Axis = .V, #any_int id: u64 = 0, loc := #caller
 	}, deps={axis, perp(axis)})
 }
 scroll_area_end :: proc (axis: Axis = .V, #any_int id: u64 = 0, loc := #caller_location) {
-	assert(element_hash(typeid_of(Scroll_Area_Container), id) == element_curr().hash, loc=loc)
+	assert(element_matches(Scroll_Area_Container, id, loc=loc), loc=loc)
 	element_pop()
 }
 @(deferred_in=scroll_area_end)
@@ -343,13 +344,14 @@ scroll_value :: proc (h: Element_Handle = {}, loc := #caller_location) -> f32 {
 	return s.scroll
 }
 
-Scroll_Area_Scrollbar       :: struct {dragging: bool, offset, size, min_thumb_size: int}
+Scroll_Area_Scrollbar       :: struct {drag_offset: f32, size, min_thumb_size: int}
 Scroll_Area_Scrollbar_Thumb :: struct {}
 scrollbar_begin :: proc (size, min_thumb_size: int, loc := #caller_location) {
 
 	s := element_push(Scroll_Area_Scrollbar, loc=loc)
 	s.size           = size
 	s.min_thumb_size = min_thumb_size
+	pointer_capture_button(.Left)
 
 	container := element_state(Scroll_Area_Container, element_parent(), loc)
 
@@ -358,30 +360,21 @@ scrollbar_begin :: proc (size, min_thumb_size: int, loc := #caller_location) {
 	size_axis(perp(container.axis), size)
 
 	get_thumb_pos_and_size :: proc (oh, ih: int, scroll: f32, min_thumb_size: int) -> (pos, size: int) {
-		if ih <= oh {
-			size = oh
-		} else if ih > 0 && oh > 0 {
-			pos  = int(math.ceil(f32(oh) * (1 - f32(oh)/f32(ih)) * (-scroll / (f32(ih)-f32(oh)))))
-			size = int(f32(oh) * f32(oh)/f32(ih))
-		}
-		if size < min(min_thumb_size, oh) {
-			pos -= (min(min_thumb_size, oh)-size)/2
-			size = min(min_thumb_size, oh)
-		}
-		size = min(size, oh)
-		pos  = clamp(0, pos, oh-size)
-		return
-	}
+	if ih <= oh || oh <= 0 do return 0, oh
+	size = clamp(int(f32(oh)*f32(oh)/f32(ih)), min(min_thumb_size, oh), oh)
+	pos = int(math.ceil(math.remap_clamped(-scroll, 0, f32(ih-oh), 0, f32(oh-size))))
+	return
+}
 
 	layout_axis(container.axis, proc () {
 		scrollbar := element_curr()
 		container := element_parent()
-		content   := element_get_assert(container.child_first)
-		thumb     := element_get_assert(scrollbar.child_first)
+		content, ok := element_first_child(container)
+		if !ok do return
+		thumb, _  := element_find_child_assert(Scroll_Area_Scrollbar_Thumb, scrollbar)
 
 		using s_scrollbar := element_state(Scroll_Area_Scrollbar, scrollbar)
 		using s_container := element_state(Scroll_Area_Container, container)
-		_                  = element_state(Scroll_Area_Scrollbar_Thumb, thumb)
 
 		oh := element_inner_bounds(container, axis)
 		ih := element_bounds(content, axis)
@@ -395,42 +388,43 @@ scrollbar_begin :: proc (size, min_thumb_size: int, loc := #caller_location) {
 	effect(proc () {
 		scrollbar := element_curr()
 		container := element_parent()
-		content   := element_get_assert(container.child_first)
-		thumb     := element_get_assert(scrollbar.child_first)
+		content, ok := element_first_child(container)
+		if !ok do return
+		thumb, _  := element_find_child_assert(Scroll_Area_Scrollbar_Thumb, scrollbar)
 
 		using s_scrollbar := element_state(Scroll_Area_Scrollbar, scrollbar)
 		using s_container := element_state(Scroll_Area_Container, container)
-		_                  = element_state(Scroll_Area_Scrollbar_Thumb, thumb)
-
-		mouse := mouse_pos()[axis]
 
 		oh := element_inner_bounds(container, axis)
 		ih := element_bounds(content, axis)
-
-		scrollbar_pos := element_screen_pos(scrollbar)
+		track_start := f32(element_screen_pos(scrollbar)[axis])
 		thumb_pos, thumb_size := get_thumb_pos_and_size(oh, ih, scroll, min_thumb_size)
+		travel := oh - thumb_size
+		if travel <= 0 do return
 
-		if is_press_in(.Left, thumb) {
-			dragging = true
-			offset   = mouse - scrollbar_pos[axis] - thumb_pos - thumb_size/2
-		} else if is_press_in(.Left, scrollbar) {
-			dragging = true
-		}
+		for delivery in pointer_events() {
+			if delivery.button != .Left do continue
+			if delivery.target != scrollbar.handle && delivery.target != thumb.handle do continue
 
-		if is_released() {
-			dragging = false
-			offset   = 0
-		}
-
-		if dragging {
-			h := f32(oh-thumb_size)
-			p := f32(mouse) - f32(scrollbar_pos[axis]) - f32(oh)/2 - f32(offset)
-			scroll = -math.remap_clamped(p, -h/2, h/2, 0, f32(ih-oh))
+			pointer: f32
+			switch e in delivery.event {
+			case Pointer_Down:
+				pointer = f32(e.pos[axis])
+				if delivery.target == thumb.handle {
+					drag_offset = pointer - track_start - f32(thumb_pos)
+					continue
+				}
+				drag_offset = f32(thumb_size)/2
+			case Pointer_Move: pointer = f32(e.pos[axis])
+			case Pointer_Up: pointer = f32(e.pos[axis])
+			case Pointer_Cancel: continue
+			}
+			scroll = -math.remap_clamped(pointer-track_start-drag_offset, 0, f32(travel), 0, f32(ih-oh))
 		}
 	})
 }
 scrollbar_end :: proc (size, min_thumb_size: int, loc := #caller_location) {
-	assert(typeid_of(Scroll_Area_Scrollbar) == element_curr().type, loc=loc)
+	assert(element_matches(Scroll_Area_Scrollbar, loc=loc), loc=loc)
 	element_pop()
 }
 @(deferred_in=scrollbar_end)
@@ -441,10 +435,11 @@ scrollbar :: proc (size, min_thumb_size: int, loc := #caller_location) -> bool {
 
 scrollbar_thumb_begin :: proc (loc := #caller_location) {
 	element_push(Scroll_Area_Scrollbar_Thumb, loc=loc)
+	pointer_capture_button(.Left)
 	size_fill()
 }
 scrollbar_thumb_end :: proc (loc := #caller_location) {
-	assert(typeid_of(Scroll_Area_Scrollbar_Thumb) == element_curr().type, loc=loc)
+	assert(element_matches(Scroll_Area_Scrollbar_Thumb, loc=loc), loc=loc)
 	element_pop()
 }
 @(deferred_in=scrollbar_thumb_end)
@@ -453,9 +448,11 @@ scrollbar_thumb :: proc (loc := #caller_location) -> bool {
 	return true
 }
 
-scrollbar_is_dragging :: proc () -> bool {
-	el        := element_curr()
-	scrollbar := element_parent() if el.type == Scroll_Area_Scrollbar_Thumb else el
-	s         := element_state(Scroll_Area_Scrollbar, scrollbar)
-	return s.dragging
+scrollbar_is_dragging :: proc (loc := #caller_location) -> bool {
+	scrollbar := element_parent(loc=loc) if element_matches(Scroll_Area_Scrollbar_Thumb, loc=loc) else element_curr(loc=loc)
+	assert(element_matches(Scroll_Area_Scrollbar, h=scrollbar, loc=loc), loc=loc)
+	owner := pointer_capture_owner(.Left)
+	if owner == scrollbar.handle do return true
+	if owner == {} || !element_matches(Scroll_Area_Scrollbar_Thumb, h=owner, loc=loc) do return false
+	return element_parent(owner, loc=loc) == scrollbar
 }

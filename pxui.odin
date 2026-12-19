@@ -61,7 +61,7 @@ Frame_Input :: struct {
 
 	mouse_pos:     Vec2i,
 	mouse_down:    bit_set[Mouse_Button], // mouse buttons that are currently down
-	mouse_changed: bit_set[Mouse_Button], // mouse buttons pressed or releaesed this frame
+	mouse_changed: bit_set[Mouse_Button], // button edges for global mouse queries; snapshot capture infers edges from mouse_down
 	mouse_wheel:   Vec2f,
 
 	time:          int,
@@ -80,6 +80,7 @@ Context :: struct {
 	animations:        hm.Static_Handle_Map(1000, Animation, Animation_Handle),
 
 	using frame_input: Frame_Input,
+	pointer:           Pointer_State,
 
 	element_hover:     Element_Handle,
 	element_wheel:     Element_Handle,
@@ -94,6 +95,8 @@ Element_Frame_Input :: struct {
 	_found:       bool,             // was the element present in this frame? TODO: could use frame count
 
 	flags:        Element_Flags,
+	capture_modifiers: Pointer_Modifiers,
+	capture_buttons: bit_set[Mouse_Button],
 
 	using place:  Placement,
 
@@ -180,7 +183,9 @@ init :: proc (allocator := context.allocator) {
 
 	ctx.allocator = allocator
 
-	ctx.draw_reqs = make([dynamic]Draw_Request, allocator)
+	ctx.draw_reqs         = make([dynamic]Draw_Request, allocator)
+	ctx.pointer.queued    = make([dynamic]Pointer_Event, allocator)
+	ctx.pointer.delivered = make([dynamic]Pointer_Delivery, allocator)
 
 	ctx.element_root = hm.add(&ctx.elements, Element{})
 	ctx.element_curr = ctx.element_root
@@ -192,11 +197,14 @@ init :: proc (allocator := context.allocator) {
 }
 
 shutdown :: proc () {
-	delete(ctx.draw_reqs)
 	it := hm.iterator_make(&ctx.elements)
 	for el, _ in hm.iterate(&it) {
 		_element_destroy(el)
 	}
+	delete(ctx.draw_reqs)
+	delete(ctx.pointer.queued)
+	delete(ctx.pointer.delivered)
+	ctx = {}
 }
 
 
@@ -326,7 +334,7 @@ _element_attach_after :: proc (el: ^Element, handle: Element_Handle) {
 _element_check_destroy :: proc (el: ^Element) {
 
 	if !el._found {
-
+		_pointer_cancel_target(el.handle)
 		// Prevent destroy if there are exit animations running
 		// - but only if the tree above is still present
 		prevent_destroy: bool
@@ -471,10 +479,17 @@ _element_copy_last_frame_data :: proc (el: ^Element) {
 }
 
 
+// Set the next frame's time, wheel, and (in snapshot mode) pointer state.
+frame_set_input :: proc (input: Frame_Input) {
+	ctx.frame_input = input
+}
+
 frame_begin :: proc () {
 	trace("Frame Begin")
 
 	assert(ctx.element_curr == ctx.element_root)
+
+	_pointer_frame_begin()
 
 	it := hm.iterator_make(&ctx.elements)
 	for el, _ in hm.iterate(&it) {
@@ -849,9 +864,21 @@ element_lookup_state :: proc ($T: typeid, h: Element_Handle = {}, loc := #caller
 	return s
 }
 
+// Read-only identity of an element, independent of its layout and input state.
+@(require_results)
+element_matches :: proc ($T: typeid, id: Maybe(u64) = nil, h: Element_Handle = {}, loc := #caller_location) -> bool {
+	el := element_get_or_curr(h, loc)
+	return el.type == typeid_of(T) && (id == nil || el.id == id.?)
+}
+
 @(require_results)
 element_parent :: proc (h: Element_Handle = {}, loc := #caller_location) -> ^Element {
 	return element_get_assert(element_get_or_curr(h, loc).parent, loc)
+}
+
+@(require_results)
+element_first_child :: proc (h: Element_Handle = {}, loc := #caller_location) -> (child: ^Element, ok: bool) #optional_ok {
+	return element_get(element_get_or_curr(h, loc).child_first)
 }
 
 @require_results
@@ -1034,6 +1061,13 @@ element_screen_rect :: proc (h: Element_Handle = {}, loc := #caller_location) ->
 	return {element_screen_pos(h, loc), element_box_size(h, loc)}
 }
 
+// Read the element's declared sizing rule for the current frame, not its resolved bounds.
+@(require_results)
+element_size_rule :: proc (axis: Axis, h: Element_Handle = {}, loc := #caller_location) -> Sizing {
+	axis_bounds_check(axis, loc)
+	return element_get_or_curr(h, loc).size[axis]
+}
+
 // element_box_size returns the element's box size (excluding margin). This is what gets drawn.
 element_box_size :: proc {element_box_size_vec, element_box_size_axis}
 @(require_results)
@@ -1190,29 +1224,33 @@ is_mouse_out :: proc (h: Element_Handle = {}) -> bool {
 }
 @(require_results)
 is_clicked :: proc (btn: Mouse_Button = .Left, h: Element_Handle = {}) -> bool {
-	return is_hovered(h) && mouse_is_pressed(btn)
+	return pointer_is_clicked(btn, h)
 }
 @(require_results)
 is_pressed :: proc (btn: Mouse_Button = .Left, h: Element_Handle = {}) -> bool {
-	return is_hovered(h) && mouse_is_pressed(btn)
+	return pointer_is_pressed(btn, h)
 }
 @(require_results)
 is_click_in :: proc (btn: Mouse_Button = .Left, h: Element_Handle = {}) -> bool {
-	return is_mouse_in(h) && mouse_is_pressed(btn)
+	return _pointer_activation_in(btn, _pointer_handle(h), true, false)
 }
 is_click_inside :: is_click_in
 @(require_results)
 is_click_out :: proc (btn: Mouse_Button = .Left, h: Element_Handle = {}) -> bool {
-	return is_mouse_out(h) && mouse_is_pressed(btn)
+	return _pointer_activation_in(btn, _pointer_handle(h), false, false)
 }
 is_click_outside :: is_click_out
 @(require_results)
 is_press_in :: proc (btn: Mouse_Button = .Left, h: Element_Handle = {}) -> bool {
-	return is_mouse_in(h) && mouse_is_pressed(btn)
+	return _pointer_activation_in(btn, _pointer_handle(h), true, true)
 }
 @(require_results)
-is_released :: proc (btn: Mouse_Button = .Left) -> bool {
-	return mouse_is_released(btn) // TODO: check if it was released from clicking this element
+is_press_outside :: proc (btn: Mouse_Button = .Left, h: Element_Handle = {}) -> bool {
+	return _pointer_activation_in(btn, _pointer_handle(h), false, true)
+}
+@(require_results)
+is_released :: proc (btn: Mouse_Button = .Left, h: Element_Handle = {}) -> bool {
+	return pointer_is_released(btn, h)
 }
 @(require_results)
 is_wheel_in :: proc (h: Element_Handle = {}) -> bool {
