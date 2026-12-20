@@ -1291,12 +1291,20 @@ flags :: proc (f: Element_Flags, h: Element_Handle = {}, loc := #caller_location
 captures_wheel    :: proc (h: Element_Handle = {}, loc := #caller_location) {flag(.Capture_Wheel,     h, loc)}
 non_interactable  :: proc (h: Element_Handle = {}, loc := #caller_location) {flag(.Non_Interactable,  h, loc)}
 position_absolute :: proc (h: Element_Handle = {}, loc := #caller_location) {flag(.Position_Absolute, h, loc)}
-// Exclude this element's box from draw clipping for the current frame.
+// Set whether this element may draw outside its own box for the current frame.
 // The viewport, ancestor clips, and explicit draw scissors still apply.
 // This does not change layout or hit-testing.
-allow_overflow :: proc (h: Element_Handle = {}, loc := #caller_location) {
-	element_get_or_curr(h, loc).allow_overflow = true
+overflow :: proc (visible: bool, h: Element_Handle = {}, loc := #caller_location) {
+	element_get_or_curr(h, loc).allow_overflow = visible
 }
+
+clipping :: proc (clip: bool, h: Element_Handle = {}, loc := #caller_location) {
+	overflow(!clip, h, loc)
+}
+
+overflow_visible :: proc (h: Element_Handle = {}, loc := #caller_location) {overflow(true, h, loc)}
+overflow_hidden  :: proc (h: Element_Handle = {}, loc := #caller_location) {overflow(false, h, loc)}
+overflow_clip    :: overflow_hidden
 
 
 transparency :: proc (alpha: f32 = 0, h: Element_Handle = {}, loc := #caller_location) {

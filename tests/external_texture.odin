@@ -15,7 +15,7 @@ test_scissor_culls_outside_draws_but_preserves_child_overflow :: proc (t: ^testi
 			px.left(100)
 			px.top(0)
 			px.size_px({10, 10})
-			px.allow_overflow()
+			px.overflow_visible()
 			px.draw_color({pos={-100, 0}, size={10, 10}}, {255, 0, 0, 255})
 			px.panel_end()
 		}
@@ -48,7 +48,7 @@ test_offscreen_overflow_parent_can_draw_visible_child_within_viewport :: proc (t
 		px.position_absolute()
 		px.left(140)
 		px.size_px({10, 10})
-		px.allow_overflow()
+		px.clipping(false)
 		{px.panel_begin()
 			px.position_absolute()
 			px.left(-25)
@@ -70,7 +70,28 @@ test_offscreen_overflow_parent_can_draw_visible_child_within_viewport :: proc (t
 }
 
 @(test)
-test_empty_effective_clip_drops_the_opacity_subtree :: proc (t: ^testing.T) {
+test_overflow_aliases_can_restore_clipping :: proc (t: ^testing.T) {
+	scope_layout_test({120, 80})
+	{px.panel_begin()
+		px.size_px({10, 10})
+		px.overflow(true)
+		px.overflow_hidden()
+		px.draw_color({pos={15, 0}, size={5, 5}}, {255, 0, 0, 255})
+		px.panel_end()
+	}
+	{px.panel_begin()
+		px.size_px({10, 10})
+		px.overflow_visible()
+		px.overflow_clip()
+		px.draw_color({pos={15, 0}, size={5, 5}}, {255, 0, 0, 255})
+		px.panel_end()
+	}
+	px.frame_end()
+	testing.expect_value(t, len(px.get_draw_commands(context.temp_allocator)), 0)
+}
+
+@(test)
+test_empty_effective_clip_drops_the_group :: proc (t: ^testing.T) {
 	scope_layout_test({120, 80})
 	{px.panel_begin()
 		px.size_px({20, 20})

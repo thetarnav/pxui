@@ -14,6 +14,10 @@ The Karl2D example uses snapshots: it supplies `mouse_pos` and `mouse_down` thro
 
 See [Pointer input and capture](docs/pointer.md) for the routing model and procedure reference, and [Contributing](CONTRIBUTING.md) for the public API boundary.
 
+## Overflow and clipping
+
+Elements clip their drawing and descendants to their layout box by default. Call `overflow_visible()`, `overflow(true)`, or `clipping(false)` to omit that element’s box clip for the current frame. `overflow_hidden()`, `overflow_clip()`, `overflow(false)`, and `clipping(true)` restore it. Ancestor clips, the root viewport, and explicit draw scissors still apply. Use an opt-out for intentional paint outside the box; none of these switches changes layout or hit-testing.
+
 ## Renderer texture handoff
 
 PxUI does not own renderer textures. A renderer keeps a registry from its own nonzero `Texture_Token` values (`distinct u64`) to backend resources and handles `Draw_Texture` commands. Each command provides an atlas `src` rectangle, a `fit` mode (`.Contain`, `.Cover`, `.Stretch`, `.Repeat`, or `.Fixed`), and a tint. Repeat is expanded into top-left-anchored, clipped `.Fixed` commands by `get_draw_commands`; scaled modes retain their source rectangle for the renderer. `texture_fit_rects(dst, src, fit)` provides backend-neutral centered fit math for `.Contain` and `.Cover` while preserving fractional atlas coordinates.
