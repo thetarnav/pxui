@@ -67,6 +67,118 @@ test_scaled_texture_fit_preserves_fractional_atlas_coordinates :: proc (t: ^test
 }
 
 @(test)
+test_opacity_layer_bounds_include_offset_draws :: proc (t: ^testing.T) {
+	scope_layout_test({100, 80})
+	{px.panel_begin()
+		px.size_px({60, 40})
+		px.position_absolute()
+		px.left(13)
+		px.top(9)
+		px.opacity(0.5)
+		px.background_color({255, 0, 0, 255})
+		px.panel_end()
+	}
+	px.frame_end()
+
+	commands := px.get_draw_commands(context.temp_allocator)
+	for cmd in commands {
+		if layer, ok := cmd.var.(px.Draw_Layer); ok && layer.opacity < 1 {
+			testing.expect_value(t, layer.bounds, px.Rect{{13, 9}, {60, 40}})
+			return
+		}
+	}
+	testing.expect(t, false, "expected opacity layer command")
+}
+
+@(test)
+test_nested_opacity_layer_bounds_track_visible_content :: proc (t: ^testing.T) {
+	scope_layout_test({120, 80})
+	{px.panel_begin()
+		px.size_px({90, 60})
+		px.position_absolute()
+		px.left(7)
+		px.top(4)
+		px.opacity(0.5)
+		{px.panel_begin()
+			px.size_px({30, 20})
+			px.position_absolute()
+			px.left(11)
+			px.top(8)
+			px.opacity(0.5)
+			px.background_color({255, 0, 0, 255})
+			px.panel_end()
+		}
+		px.panel_end()
+	}
+	px.frame_end()
+
+	commands := px.get_draw_commands(context.temp_allocator)
+	found := 0
+	for cmd in commands {
+		if layer, ok := cmd.var.(px.Draw_Layer); ok && layer.opacity < 1 {
+			testing.expect_value(t, layer.bounds, px.Rect{{18, 12}, {30, 20}})
+			found += 1
+		}
+	}
+	testing.expect_value(t, found, 2)
+}
+
+@(test)
+test_opacity_layer_bounds_intersect_active_scissor :: proc (t: ^testing.T) {
+	scope_layout_test({100, 80})
+	{px.panel_begin()
+		px.size_px({20, 20})
+		px.position_absolute()
+		px.left(10)
+		px.top(10)
+		px.clip_outside()
+		{px.panel_begin()
+			px.size_px({20, 12})
+			px.position_absolute()
+			px.left(15)
+			px.opacity(0.5)
+			px.background_color({255, 0, 0, 255})
+			px.panel_end()
+		}
+		px.panel_end()
+	}
+	px.frame_end()
+
+	commands := px.get_draw_commands(context.temp_allocator)
+	for cmd in commands {
+		if layer, ok := cmd.var.(px.Draw_Layer); ok && layer.opacity < 1 {
+			testing.expect_value(t, layer.bounds, px.Rect{{25, 10}, {5, 12}})
+			return
+		}
+	}
+	testing.expect(t, false, "expected opacity layer command")
+}
+
+@(test)
+test_opacity_layer_bounds_include_draw_overflow :: proc (t: ^testing.T) {
+	scope_layout_test({100, 80})
+	{px.panel_begin()
+		px.size_px({20, 20})
+		px.position_absolute()
+		px.left(13)
+		px.top(9)
+		px.opacity(0.5)
+		px.draw_color({pos={-5, -3}, size={40, 30}}, {255, 0, 0, 255})
+		px.panel_end()
+	}
+	px.frame_end()
+
+	commands := px.get_draw_commands(context.temp_allocator)
+	for cmd in commands {
+		if layer, ok := cmd.var.(px.Draw_Layer); ok && layer.opacity < 1 {
+			testing.expect_value(t, layer.bounds, px.Rect{{8, 6}, {40, 30}})
+			return
+		}
+	}
+	testing.expect(t, false, "expected opacity layer command")
+}
+
+@(test)
 test_default_font_uses_assigned_opaque_texture_token :: proc (t: ^testing.T) {
 	scope_layout_test({120, 80})
 	px.set_default_font_texture(0x5678)

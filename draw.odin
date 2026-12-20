@@ -45,7 +45,7 @@ Texture_Fit :: enum {
 	Fixed,   // keep original pixel size, anchored at top-left and clipped when needed
 }
 Draw_Scissor :: struct {reset: bool}
-Draw_Layer   :: struct {opacity: f32}
+Draw_Layer   :: struct {opacity: f32, bounds: Rect}
 
 draw :: proc (req: Draw_Request, h: Element_Handle = {}) {
 	el := element_get_or_curr(h)
@@ -127,8 +127,24 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 	Scrissor :: struct {rect: Rect, el: ^Element}
 	scissors := make([dynamic]Scrissor, context.temp_allocator)
 
-	Data :: struct #all_or_none {cmds: ^[dynamic]Draw_Command, scissors: ^[dynamic]Scrissor}
-	context.user_ptr = &(Data{&cmds, &scissors})
+	Layer_Bounds :: struct {command_index: int, rect: Rect, has_rect: bool}
+	layer_bounds := make([dynamic]Layer_Bounds, context.temp_allocator)
+
+	Data :: struct #all_or_none {cmds: ^[dynamic]Draw_Command, scissors: ^[dynamic]Scrissor, layers: ^[dynamic]Layer_Bounds}
+	context.user_ptr = &(Data{&cmds, &scissors, &layer_bounds})
+
+	record_visible :: proc (dst: Rect) {
+		using data := (^Data)(context.user_ptr)^
+		visible := dst
+		if len(scissors) > 0 {
+			visible = rect_intersetcion(visible, slice.last(scissors[:]).rect)
+		}
+		if visible.size.x <= 0 || visible.size.y <= 0 do return
+		for &layer in data.layers {
+			layer.rect = rect_union(layer.rect, visible) if layer.has_rect else visible
+			layer.has_rect = true
+		}
+	}
 
 	root := element_root()
 	visit_siblings(root.child_first)
@@ -151,6 +167,7 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 		if el.derived_transparency > 0 {
 			dst := element_screen_rect(el)
 			append(cmds, Draw_Command{dst, Draw_Layer{opacity = 1-el.derived_transparency}})
+			append(data.layers, Layer_Bounds{command_index=len(cmds)-1})
 		}
 
 		req_id := el.draw_first
@@ -169,17 +186,24 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 				if v.token == 0 || v.src.size.x <= 0 || v.src.size.y <= 0 || dst.size.x <= 0 || dst.size.y <= 0 do continue
 				if v.fit == .Repeat {
 					_draw_tiled(cmds, v, dst)
+					for y := 0; y < dst.size.y; y += v.src.size.y {
+					for x := 0; x < dst.size.x; x += v.src.size.x {
+						record_visible({dst.pos + {x, y}, la.min(v.src.size, dst.size - {x, y})})
+					}}
 				} else if v.fit == .Fixed {
 					fixed := v
 					dst.size = la.min(dst.size, v.src.size)
 					fixed.src.size = dst.size
 					append(cmds, Draw_Command{dst, fixed})
+					record_visible(dst)
 				} else {
 					append(cmds, Draw_Command{dst, v})
+					record_visible(dst)
 				}
 
 			case Draw_Color:
 				append(cmds, Draw_Command{dst, v})
+				record_visible(dst)
 
 			case Draw_Scissor:
 				rect := rect_intersetcion(dst, slice.last(scissors[:]).rect) if len(scissors) > 0 else dst
@@ -207,8 +231,11 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 
 		// Close layer
 		if el.derived_transparency > 0 {
-			dst := element_screen_rect(el)
-			append(cmds, Draw_Command{dst, Draw_Layer{opacity=1}})
+			layer := pop(data.layers)
+			bounds := layer.rect if layer.has_rect else Rect{}
+			cmds[layer.command_index].dst = bounds
+			cmds[layer.command_index].var = Draw_Layer{opacity=1-el.derived_transparency, bounds=bounds}
+			append(cmds, Draw_Command{bounds, Draw_Layer{opacity=1, bounds=bounds}})
 		}
 	}
 
