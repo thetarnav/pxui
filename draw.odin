@@ -150,13 +150,22 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 	visit_siblings(root.child_first)
 
 	visit_siblings :: proc (h: Element_Handle) {
+		using data := (^Data)(context.user_ptr)^
 		h := h
 		for el in element_get(h) {
 			defer h = el.next
 			visit_element_before(el)
-			visit_siblings(el.child_first)
+			// A nonempty clip may still admit overflowing descendants. Only an
+			// empty effective clip proves the children cannot draw anything.
+			if len(scissors) == 0 || rect_has_area(slice.last(scissors[:]).rect) {
+				visit_siblings(el.child_first)
+			}
 			visit_element_after(el)
 		}
+	}
+
+	rect_has_area :: proc (rect: Rect) -> bool {
+		return rect.size.x > 0 && rect.size.y > 0
 	}
 
 	visit_element_before :: proc (el: ^Element) {
@@ -214,6 +223,7 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 				rect := rect_intersetcion(dst, slice.last(scissors[:]).rect) if len(scissors) > 0 else dst
 				append(scissors, Scrissor{rect, el})
 				append(cmds, Draw_Command{rect, v})
+				if !rect_has_area(rect) do return
 
 			case Draw_Layer:
 				// emitted before draw requests
@@ -226,7 +236,7 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 
 		// End scissor
 		if len(scissors) > 0 && slice.last(scissors[:]).el == el {
-			pop_safe(scissors)
+			for len(scissors) > 0 && slice.last(scissors[:]).el == el do pop_safe(scissors)
 			if len(scissors) > 0 {
 				append(cmds, Draw_Command{slice.last(scissors[:]).rect, Draw_Scissor{false}})
 			} else {
@@ -237,7 +247,13 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 		// Close layer
 		if el.derived_transparency > 0 {
 			layer := pop(data.layers)
-			bounds := layer.rect if layer.has_rect else Rect{}
+			if !layer.has_rect {
+				// No draw survived the group's clips. Its balanced scissor
+				// commands and layer opener can all be discarded together.
+				resize(cmds, layer.command_index)
+				return
+			}
+			bounds := layer.rect
 			cmds[layer.command_index].dst = bounds
 			cmds[layer.command_index].var = Draw_Layer{opacity=1-el.derived_transparency, bounds=bounds}
 			append(cmds, Draw_Command{bounds, Draw_Layer{opacity=1, bounds=bounds}})

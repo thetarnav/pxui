@@ -41,6 +41,38 @@ test_scissor_culls_outside_draws_but_preserves_child_overflow :: proc (t: ^testi
 }
 
 @(test)
+test_empty_effective_clip_drops_the_opacity_subtree :: proc (t: ^testing.T) {
+	scope_layout_test({120, 80})
+	{px.panel_begin()
+		px.size_px({20, 20})
+		px.clip_outside()
+		{px.panel_begin()
+			px.position_absolute()
+			px.left(100)
+			px.top(0)
+			px.size_px({10, 10})
+			px.opacity(0.5)
+			px.clip_outside()
+			{px.panel_begin()
+				px.position_absolute()
+				px.left(-100)
+				px.top(0)
+				px.size_px({10, 10})
+				px.background_color({255, 0, 0, 255})
+				px.panel_end()
+			}
+			px.panel_end()
+		}
+		px.background_color({0, 255, 0, 255})
+		px.panel_end()
+	}
+	px.frame_end()
+
+	commands := px.get_draw_commands(context.temp_allocator)
+	testing.expect_value(t, len(commands), 3)
+}
+
+@(test)
 test_nested_scissor_reentry_restores_outer_clip :: proc (t: ^testing.T) {
 	scope_layout_test({120, 80})
 	{px.panel_begin()
