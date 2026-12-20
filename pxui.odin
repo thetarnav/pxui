@@ -95,6 +95,7 @@ Element_Frame_Input :: struct {
 	_found:       bool,             // was the element present in this frame? TODO: could use frame count
 
 	flags:        Element_Flags,
+	allow_overflow: bool,
 	capture_modifiers: Pointer_Modifiers,
 	capture_buttons: bit_set[Mouse_Button],
 
@@ -1290,6 +1291,12 @@ flags :: proc (f: Element_Flags, h: Element_Handle = {}, loc := #caller_location
 captures_wheel    :: proc (h: Element_Handle = {}, loc := #caller_location) {flag(.Capture_Wheel,     h, loc)}
 non_interactable  :: proc (h: Element_Handle = {}, loc := #caller_location) {flag(.Non_Interactable,  h, loc)}
 position_absolute :: proc (h: Element_Handle = {}, loc := #caller_location) {flag(.Position_Absolute, h, loc)}
+// Exclude this element's box from draw clipping for the current frame.
+// The viewport, ancestor clips, and explicit draw scissors still apply.
+// This does not change layout or hit-testing.
+allow_overflow :: proc (h: Element_Handle = {}, loc := #caller_location) {
+	element_get_or_curr(h, loc).allow_overflow = true
+}
 
 
 transparency :: proc (alpha: f32 = 0, h: Element_Handle = {}, loc := #caller_location) {

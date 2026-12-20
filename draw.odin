@@ -124,36 +124,75 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 	cmds := make([dynamic]Draw_Command, 0, len(ctx.draw_reqs) * 2, allocator)
 	defer shrink(&cmds)
 
-	Scrissor :: struct {rect: Rect, el: ^Element}
-	scissors := make([dynamic]Scrissor, context.temp_allocator)
+	Scissor :: struct {rect: Rect, el: ^Element}
+	scissors := make([dynamic]Scissor, context.temp_allocator)
 
 	Layer_Bounds :: struct {command_index: int, rect: Rect, has_rect: bool}
 	layer_bounds := make([dynamic]Layer_Bounds, context.temp_allocator)
+	emitted_clip: Maybe(Rect)
 
-	Data :: struct #all_or_none {cmds: ^[dynamic]Draw_Command, scissors: ^[dynamic]Scrissor, layers: ^[dynamic]Layer_Bounds}
-	context.user_ptr = &(Data{&cmds, &scissors, &layer_bounds})
+	Data :: struct #all_or_none {
+		cmds: ^[dynamic]Draw_Command,
+		scissors: ^[dynamic]Scissor,
+		layers: ^[dynamic]Layer_Bounds,
+		emitted_clip: ^Maybe(Rect),
+	}
+	context.user_ptr = &(Data{&cmds, &scissors, &layer_bounds, &emitted_clip})
 
-	record_visible :: proc (dst: Rect) {
+	effective_clip :: proc () -> Maybe(Rect) {
+		using data := (^Data)(context.user_ptr)^
+		return slice.last(scissors[:]).rect if len(scissors) > 0 else nil
+	}
+
+	sync_clip :: proc (clip: Maybe(Rect)) {
+		using data := (^Data)(context.user_ptr)^
+		if clip == emitted_clip^ do return
+		emitted_clip^ = clip
+		if rect, clipped := clip.?; clipped {
+			append(cmds, Draw_Command{rect, Draw_Scissor{false}})
+		} else {
+			append(cmds, Draw_Command{{}, Draw_Scissor{true}})
+		}
+	}
+
+	prepare_draw :: proc (dst: Rect) -> bool {
+		using data := (^Data)(context.user_ptr)^
+		clip := effective_clip()
+		visible, actual := dst, dst
+		if rect, has_clip := clip.?; has_clip do visible = rect_intersetcion(dst, rect)
+		if !rect_has_area(visible) do return false
+		if rect, has_clip := emitted_clip^.?; has_clip do actual = rect_intersetcion(dst, rect)
+		if actual != visible do sync_clip(clip)
+		record_visible(visible)
+		return true
+	}
+
+	record_visible :: proc (visible: Rect) {
 		using data := (^Data)(context.user_ptr)^
 		if len(data.layers) == 0 do return
-		visible := dst
-		if len(scissors) > 0 {
-			visible = rect_intersetcion(visible, slice.last(scissors[:]).rect)
-		}
-		if visible.size.x <= 0 || visible.size.y <= 0 do return
 		layer := &data.layers[len(data.layers)-1]
 		layer.rect = rect_union(layer.rect, visible) if layer.has_rect else visible
 		layer.has_rect = true
 	}
 
 	root := element_root()
-	visit_siblings(root.child_first)
+	viewport := element_screen_rect(root)
+	if rect_has_area(viewport) {
+		append(&scissors, Scissor{viewport, root})
+		visit_siblings(root.child_first)
+		sync_clip(nil)
+	}
 
 	visit_siblings :: proc (h: Element_Handle) {
 		using data := (^Data)(context.user_ptr)^
 		h := h
 		for el in element_get(h) {
 			defer h = el.next
+			if !el.allow_overflow {
+				clip := rect_intersetcion(element_screen_rect(el), slice.last(scissors[:]).rect)
+				if !rect_has_area(clip) do continue
+				append(scissors, Scissor{clip, el})
+			}
 			visit_element_before(el)
 			// A nonempty clip may still admit overflowing descendants. Only an
 			// empty effective clip proves the children cannot draw anything.
@@ -172,7 +211,6 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 		using data := (^Data)(context.user_ptr)^
 
 		box_size := element_box_size(el)
-
 		if el.derived_transparency > 0 {
 			dst := element_screen_rect(el)
 			append(cmds, Draw_Command{dst, Draw_Layer{opacity = 1-el.derived_transparency}})
@@ -192,37 +230,26 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 
 			switch v in req.var {
 			case Draw_Texture:
-				if v.token == 0 || v.src.size.x <= 0 || v.src.size.y <= 0 || dst.size.x <= 0 || dst.size.y <= 0 do continue
-				if len(scissors) > 0 {
-					visible := rect_intersetcion(dst, slice.last(scissors[:]).rect)
-					if visible.size.x <= 0 || visible.size.y <= 0 do continue
-				}
-				if v.fit == .Repeat {
-					_draw_tiled(cmds, v, dst)
-					record_visible(dst)
-				} else if v.fit == .Fixed {
+				if v.token == 0 || !rect_has_area(v.src) do continue
+				if v.fit == .Fixed {
 					fixed := v
 					dst.size = la.min(dst.size, v.src.size)
 					fixed.src.size = dst.size
-					append(cmds, Draw_Command{dst, fixed})
-					record_visible(dst)
-				} else {
-					append(cmds, Draw_Command{dst, v})
-					record_visible(dst)
+					if prepare_draw(dst) do append(cmds, Draw_Command{dst, fixed})
+				} else if prepare_draw(dst) {
+					if v.fit == .Repeat {
+						_draw_tiled(cmds, v, dst)
+					} else {
+						append(cmds, Draw_Command{dst, v})
+					}
 				}
 
 			case Draw_Color:
-				if len(scissors) > 0 {
-					visible := rect_intersetcion(dst, slice.last(scissors[:]).rect)
-					if visible.size.x <= 0 || visible.size.y <= 0 do continue
-				}
-				append(cmds, Draw_Command{dst, v})
-				record_visible(dst)
+				if prepare_draw(dst) do append(cmds, Draw_Command{dst, v})
 
 			case Draw_Scissor:
-				rect := rect_intersetcion(dst, slice.last(scissors[:]).rect) if len(scissors) > 0 else dst
-				append(scissors, Scrissor{rect, el})
-				append(cmds, Draw_Command{rect, v})
+				rect := rect_intersetcion(dst, slice.last(scissors[:]).rect)
+				append(scissors, Scissor{rect, el})
 				if !rect_has_area(rect) do return
 
 			case Draw_Layer:
@@ -234,15 +261,7 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 	visit_element_after :: proc (el: ^Element) {
 		using data := (^Data)(context.user_ptr)^
 
-		// End scissor
-		if len(scissors) > 0 && slice.last(scissors[:]).el == el {
-			for len(scissors) > 0 && slice.last(scissors[:]).el == el do pop_safe(scissors)
-			if len(scissors) > 0 {
-				append(cmds, Draw_Command{slice.last(scissors[:]).rect, Draw_Scissor{false}})
-			} else {
-				append(cmds, Draw_Command{{}, Draw_Scissor{true}})
-			}
-		}
+		for len(scissors) > 0 && slice.last(scissors[:]).el == el do pop_safe(scissors)
 
 		// Close layer
 		if el.derived_transparency > 0 {
@@ -256,8 +275,9 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 			bounds := layer.rect
 			cmds[layer.command_index].dst = bounds
 			cmds[layer.command_index].var = Draw_Layer{opacity=1-el.derived_transparency, bounds=bounds}
+			// Use the enclosing clip for compositing, not a child's last clip.
+			prepare_draw(bounds)
 			append(cmds, Draw_Command{bounds, Draw_Layer{opacity=1, bounds=bounds}})
-			record_visible(bounds)
 		}
 	}
 

@@ -15,6 +15,7 @@ test_scissor_culls_outside_draws_but_preserves_child_overflow :: proc (t: ^testi
 			px.left(100)
 			px.top(0)
 			px.size_px({10, 10})
+			px.allow_overflow()
 			px.draw_color({pos={-100, 0}, size={10, 10}}, {255, 0, 0, 255})
 			px.panel_end()
 		}
@@ -36,8 +37,36 @@ test_scissor_culls_outside_draws_but_preserves_child_overflow :: proc (t: ^testi
 		if _, ok := cmd.var.(px.Draw_Color); ok do colors += 1
 	}
 	testing.expect_value(t, colors, 1)
-	testing.expect_value(t, commands[0].dst, px.Rect{{0, 0}, {20, 20}})
-	testing.expect_value(t, commands[len(commands)-1].var.(px.Draw_Scissor).reset, true)
+	testing.expect_value(t, len(commands), 1)
+	testing.expect_value(t, commands[0].dst, px.Rect{{0, 0}, {10, 10}})
+}
+
+@(test)
+test_offscreen_overflow_parent_can_draw_visible_child_within_viewport :: proc (t: ^testing.T) {
+	scope_layout_test({120, 80})
+	{px.panel_begin()
+		px.position_absolute()
+		px.left(140)
+		px.size_px({10, 10})
+		px.allow_overflow()
+		{px.panel_begin()
+			px.position_absolute()
+			px.left(-25)
+			px.size_px({10, 10})
+			px.background_color({255, 0, 0, 255})
+			px.panel_end()
+		}
+		px.panel_end()
+	}
+	px.frame_end()
+
+	commands := px.get_draw_commands(context.temp_allocator)
+	if testing.expect_value(t, len(commands), 3) {
+		_, clipped := commands[0].var.(px.Draw_Scissor)
+		testing.expect(t, clipped)
+		testing.expect_value(t, commands[0].dst, px.Rect{{115, 0}, {5, 10}})
+		testing.expect_value(t, commands[1].dst, px.Rect{{115, 0}, {10, 10}})
+	}
 }
 
 @(test)
@@ -69,7 +98,7 @@ test_empty_effective_clip_drops_the_opacity_subtree :: proc (t: ^testing.T) {
 	px.frame_end()
 
 	commands := px.get_draw_commands(context.temp_allocator)
-	testing.expect_value(t, len(commands), 3)
+	testing.expect_value(t, len(commands), 1)
 }
 
 @(test)
@@ -84,7 +113,7 @@ test_nested_scissor_reentry_restores_outer_clip :: proc (t: ^testing.T) {
 			px.top(0)
 			px.size_px({10, 10})
 			px.clip_outside()
-			px.background_color({255, 0, 0, 255})
+			px.draw_color({size={12, 12}}, {255, 0, 0, 255})
 			px.panel_end()
 		}
 		{px.panel_begin()
@@ -100,15 +129,14 @@ test_nested_scissor_reentry_restores_outer_clip :: proc (t: ^testing.T) {
 	px.frame_end()
 
 	commands := px.get_draw_commands(context.temp_allocator)
-	testing.expect_value(t, len(commands), 6)
-	if len(commands) == 6 {
-		testing.expect_value(t, commands[0].dst, px.Rect{{0, 0}, {20, 20}})
-		testing.expect_value(t, commands[1].dst, px.Rect{{5, 0}, {10, 10}})
-		testing.expect_value(t, commands[2].dst, px.Rect{{5, 0}, {10, 10}})
-		testing.expect_value(t, commands[3].dst, px.Rect{{0, 0}, {20, 20}})
-		testing.expect_value(t, commands[4].dst, px.Rect{{1, 12}, {5, 5}})
-		reset, ok := commands[5].var.(px.Draw_Scissor)
-		testing.expect(t, ok && reset.reset, "outer scissor should reset after the following sibling")
+	testing.expect_value(t, len(commands), 5)
+	if len(commands) == 5 {
+		testing.expect_value(t, commands[0].dst, px.Rect{{5, 0}, {10, 10}})
+		testing.expect_value(t, commands[1].dst, px.Rect{{5, 0}, {12, 12}})
+		testing.expect_value(t, commands[2].dst, px.Rect{{1, 12}, {5, 5}})
+		testing.expect_value(t, commands[3].dst, px.Rect{{1, 12}, {5, 5}})
+		reset, ok := commands[4].var.(px.Draw_Scissor)
+		testing.expect(t, ok && reset.reset, "scissor should reset at the end of replay")
 	}
 }
 
@@ -263,7 +291,7 @@ test_opacity_layer_bounds_intersect_active_scissor :: proc (t: ^testing.T) {
 }
 
 @(test)
-test_opacity_layer_bounds_include_draw_overflow :: proc (t: ^testing.T) {
+test_opacity_layer_bounds_clip_draw_overflow_by_default :: proc (t: ^testing.T) {
 	scope_layout_test({100, 80})
 	{px.panel_begin()
 		px.size_px({20, 20})
@@ -279,7 +307,7 @@ test_opacity_layer_bounds_include_draw_overflow :: proc (t: ^testing.T) {
 	commands := px.get_draw_commands(context.temp_allocator)
 	for cmd in commands {
 		if layer, ok := cmd.var.(px.Draw_Layer); ok && layer.opacity < 1 {
-			testing.expect_value(t, layer.bounds, px.Rect{{8, 6}, {40, 30}})
+			testing.expect_value(t, layer.bounds, px.Rect{{13, 9}, {20, 20}})
 			return
 		}
 	}
