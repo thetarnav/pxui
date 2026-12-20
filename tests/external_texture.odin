@@ -5,6 +5,82 @@ import "core:testing"
 import px ".."
 
 @(test)
+test_scissor_culls_outside_draws_but_preserves_child_overflow :: proc (t: ^testing.T) {
+	scope_layout_test({120, 80})
+	{px.panel_begin()
+		px.size_px({20, 20})
+		px.clip_outside()
+		{px.panel_begin()
+			px.position_absolute()
+			px.left(100)
+			px.top(0)
+			px.size_px({10, 10})
+			px.draw_color({pos={-100, 0}, size={10, 10}}, {255, 0, 0, 255})
+			px.panel_end()
+		}
+		{px.panel_begin()
+			px.position_absolute()
+			px.left(100)
+			px.top(12)
+			px.size_px({10, 10})
+			px.background_color({0, 255, 0, 255})
+			px.panel_end()
+		}
+		px.panel_end()
+	}
+	px.frame_end()
+
+	commands := px.get_draw_commands(context.temp_allocator)
+	colors := 0
+	for cmd in commands {
+		if _, ok := cmd.var.(px.Draw_Color); ok do colors += 1
+	}
+	testing.expect_value(t, colors, 1)
+	testing.expect_value(t, commands[0].dst, px.Rect{{0, 0}, {20, 20}})
+	testing.expect_value(t, commands[len(commands)-1].var.(px.Draw_Scissor).reset, true)
+}
+
+@(test)
+test_nested_scissor_reentry_restores_outer_clip :: proc (t: ^testing.T) {
+	scope_layout_test({120, 80})
+	{px.panel_begin()
+		px.size_px({20, 20})
+		px.clip_outside()
+		{px.panel_begin()
+			px.position_absolute()
+			px.left(5)
+			px.top(0)
+			px.size_px({10, 10})
+			px.clip_outside()
+			px.background_color({255, 0, 0, 255})
+			px.panel_end()
+		}
+		{px.panel_begin()
+			px.position_absolute()
+			px.left(1)
+			px.top(12)
+			px.size_px({5, 5})
+			px.background_color({0, 255, 0, 255})
+			px.panel_end()
+		}
+		px.panel_end()
+	}
+	px.frame_end()
+
+	commands := px.get_draw_commands(context.temp_allocator)
+	testing.expect_value(t, len(commands), 6)
+	if len(commands) == 6 {
+		testing.expect_value(t, commands[0].dst, px.Rect{{0, 0}, {20, 20}})
+		testing.expect_value(t, commands[1].dst, px.Rect{{5, 0}, {10, 10}})
+		testing.expect_value(t, commands[2].dst, px.Rect{{5, 0}, {10, 10}})
+		testing.expect_value(t, commands[3].dst, px.Rect{{0, 0}, {20, 20}})
+		testing.expect_value(t, commands[4].dst, px.Rect{{1, 12}, {5, 5}})
+		reset, ok := commands[5].var.(px.Draw_Scissor)
+		testing.expect(t, ok && reset.reset, "outer scissor should reset after the following sibling")
+	}
+}
+
+@(test)
 test_repeat_texture_expands_to_top_left_clipped_tiles :: proc (t: ^testing.T) {
 	scope_layout_test({120, 80})
 	px.panel_begin()

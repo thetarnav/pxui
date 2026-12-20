@@ -184,6 +184,10 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 			switch v in req.var {
 			case Draw_Texture:
 				if v.token == 0 || v.src.size.x <= 0 || v.src.size.y <= 0 || dst.size.x <= 0 || dst.size.y <= 0 do continue
+				if len(scissors) > 0 {
+					visible := rect_intersetcion(dst, slice.last(scissors[:]).rect)
+					if visible.size.x <= 0 || visible.size.y <= 0 do continue
+				}
 				if v.fit == .Repeat {
 					_draw_tiled(cmds, v, dst)
 					record_visible(dst)
@@ -199,6 +203,10 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 				}
 
 			case Draw_Color:
+				if len(scissors) > 0 {
+					visible := rect_intersetcion(dst, slice.last(scissors[:]).rect)
+					if visible.size.x <= 0 || visible.size.y <= 0 do continue
+				}
 				append(cmds, Draw_Command{dst, v})
 				record_visible(dst)
 
