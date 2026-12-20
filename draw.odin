@@ -135,15 +135,15 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 
 	record_visible :: proc (dst: Rect) {
 		using data := (^Data)(context.user_ptr)^
+		if len(data.layers) == 0 do return
 		visible := dst
 		if len(scissors) > 0 {
 			visible = rect_intersetcion(visible, slice.last(scissors[:]).rect)
 		}
 		if visible.size.x <= 0 || visible.size.y <= 0 do return
-		for &layer in data.layers {
-			layer.rect = rect_union(layer.rect, visible) if layer.has_rect else visible
-			layer.has_rect = true
-		}
+		layer := &data.layers[len(data.layers)-1]
+		layer.rect = rect_union(layer.rect, visible) if layer.has_rect else visible
+		layer.has_rect = true
 	}
 
 	root := element_root()
@@ -186,10 +186,7 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 				if v.token == 0 || v.src.size.x <= 0 || v.src.size.y <= 0 || dst.size.x <= 0 || dst.size.y <= 0 do continue
 				if v.fit == .Repeat {
 					_draw_tiled(cmds, v, dst)
-					for y := 0; y < dst.size.y; y += v.src.size.y {
-					for x := 0; x < dst.size.x; x += v.src.size.x {
-						record_visible({dst.pos + {x, y}, la.min(v.src.size, dst.size - {x, y})})
-					}}
+					record_visible(dst)
 				} else if v.fit == .Fixed {
 					fixed := v
 					dst.size = la.min(dst.size, v.src.size)
@@ -236,6 +233,7 @@ get_draw_commands :: proc (allocator := context.allocator) -> []Draw_Command {
 			cmds[layer.command_index].dst = bounds
 			cmds[layer.command_index].var = Draw_Layer{opacity=1-el.derived_transparency, bounds=bounds}
 			append(cmds, Draw_Command{bounds, Draw_Layer{opacity=1, bounds=bounds}})
+			record_visible(bounds)
 		}
 	}
 
