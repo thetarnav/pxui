@@ -344,62 +344,85 @@ scroll_value :: proc (h: Element_Handle = {}, loc := #caller_location) -> f32 {
 	return s.scroll
 }
 
-Scroll_Area_Scrollbar       :: struct {drag_offset: f32, size, min_thumb_size: int}
+Scroll_Area_Scrollbar       :: struct {drag_offset: f32, size, min_thumb_size: int, controlled: bool, axis: Axis, total, viewport: int, scroll: ^f32}
 Scroll_Area_Scrollbar_Thumb :: struct {}
-scrollbar_begin :: proc (size, min_thumb_size: int, loc := #caller_location) {
-
-	s := element_push(Scroll_Area_Scrollbar, loc=loc)
-	s.size           = size
-	s.min_thumb_size = min_thumb_size
-	pointer_capture_button(.Left)
-
-	container := element_state(Scroll_Area_Container, element_parent(), loc)
-
-	position_absolute()
-	size_axis_fill(container.axis)
-	size_axis(perp(container.axis), size)
-
-	get_thumb_pos_and_size :: proc (oh, ih: int, scroll: f32, min_thumb_size: int) -> (pos, size: int) {
+get_thumb_pos_and_size :: proc (oh, ih: int, scroll: f32, min_thumb_size: int) -> (pos, size: int) {
 	if ih <= oh || oh <= 0 do return 0, oh
 	size = clamp(int(f32(oh)*f32(oh)/f32(ih)), min(min_thumb_size, oh), oh)
 	pos = int(math.ceil(math.remap_clamped(-scroll, 0, f32(ih-oh), 0, f32(oh-size))))
 	return
 }
 
-	layout_axis(container.axis, proc () {
+@(private)
+get_controlled_thumb_pos_and_size :: proc (track, total, viewport: int, scroll: f32, min_thumb_size: int) -> (pos, size: int) {
+	if total <= viewport || track <= 0 do return 0, track
+	size = clamp(int(f32(track)*f32(viewport)/f32(total)), min(min_thumb_size, track), track)
+	pos = int(math.ceil(math.remap_clamped(-scroll, 0, f32(total-viewport), 0, f32(track-size))))
+	return
+}
+
+scrollbar_begin_impl :: proc (axis: Axis, size, min_thumb_size: int, controlled: bool, total, viewport: int, external_scroll: ^f32, loc: Source_Code_Location) {
+	s := element_push(Scroll_Area_Scrollbar, loc=loc)
+	s.size, s.min_thumb_size = size, min_thumb_size
+	s.controlled, s.axis = controlled, axis
+	s.total, s.viewport, s.scroll = total, viewport, external_scroll
+	pointer_capture_button(.Left)
+	position_absolute()
+	size_axis_fill(axis)
+	size_axis(perp(axis), size)
+
+	layout_axis(axis, proc () {
 		scrollbar := element_curr()
-		container := element_parent()
-		content, ok := element_first_child(container)
-		if !ok do return
 		thumb, _  := element_find_child_assert(Scroll_Area_Scrollbar_Thumb, scrollbar)
 
 		using s_scrollbar := element_state(Scroll_Area_Scrollbar, scrollbar)
-		using s_container := element_state(Scroll_Area_Container, container)
+		scroll_axis := s_scrollbar.axis
+		ih, oh := s_scrollbar.total, s_scrollbar.viewport
+		current_scroll: f32 = s_scrollbar.scroll^ if s_scrollbar.controlled else 0
+		thumb_pos, thumb_size: int
+		if s_scrollbar.controlled {
+			track := element_bounds(scrollbar, scroll_axis)
+			thumb_pos, thumb_size = get_controlled_thumb_pos_and_size(track, ih, oh, current_scroll, min_thumb_size)
+		} else {
+			container := element_parent(scrollbar)
+			s_container := element_state(Scroll_Area_Container, container)
+			content, ok := element_first_child(container)
+			if !ok do return
+			ih = element_bounds(content, scroll_axis)
+			oh = element_inner_bounds(container, scroll_axis)
+			current_scroll = s_container.scroll
+			thumb_pos, thumb_size = get_thumb_pos_and_size(oh, ih, current_scroll, s_scrollbar.min_thumb_size)
+		}
 
-		oh := element_inner_bounds(container, axis)
-		ih := element_bounds(content, axis)
-
-		thumb_pos, thumb_size := get_thumb_pos_and_size(oh, ih, scroll, min_thumb_size)
-
-		element_set_pos(thumb, axis, thumb_pos)
-		element_set_bounds(thumb, axis, thumb_size)
+		element_set_pos(thumb, scroll_axis, thumb_pos)
+		element_set_bounds(thumb, scroll_axis, thumb_size)
 	})
 
 	effect(proc () {
 		scrollbar := element_curr()
-		container := element_parent()
-		content, ok := element_first_child(container)
-		if !ok do return
 		thumb, _  := element_find_child_assert(Scroll_Area_Scrollbar_Thumb, scrollbar)
-
 		using s_scrollbar := element_state(Scroll_Area_Scrollbar, scrollbar)
-		using s_container := element_state(Scroll_Area_Container, container)
-
-		oh := element_inner_bounds(container, axis)
-		ih := element_bounds(content, axis)
-		track_start := f32(element_screen_pos(scrollbar)[axis])
-		thumb_pos, thumb_size := get_thumb_pos_and_size(oh, ih, scroll, min_thumb_size)
-		travel := oh - thumb_size
+		scroll_axis := s_scrollbar.axis
+		ih, oh := s_scrollbar.total, s_scrollbar.viewport
+		current_scroll: f32 = s_scrollbar.scroll^ if s_scrollbar.controlled else 0
+		thumb_pos, thumb_size: int
+		track: int
+		if s_scrollbar.controlled {
+			track = element_bounds(scrollbar, scroll_axis)
+			thumb_pos, thumb_size = get_controlled_thumb_pos_and_size(track, ih, oh, current_scroll, min_thumb_size)
+		} else {
+			container := element_parent(scrollbar)
+			s_container := element_state(Scroll_Area_Container, container)
+			content, ok := element_first_child(container)
+			if !ok do return
+			ih = element_bounds(content, scroll_axis)
+			track = element_inner_bounds(container, scroll_axis)
+			oh = track
+			current_scroll = s_container.scroll
+			thumb_pos, thumb_size = get_thumb_pos_and_size(track, ih, current_scroll, min_thumb_size)
+		}
+		track_start := f32(element_screen_pos(scrollbar)[scroll_axis])
+		travel := track - thumb_size
 		if travel <= 0 do return
 
 		for delivery in pointer_events() {
@@ -409,20 +432,49 @@ scrollbar_begin :: proc (size, min_thumb_size: int, loc := #caller_location) {
 			pointer: f32
 			switch e in delivery.event {
 			case Pointer_Down:
-				pointer = f32(e.pos[axis])
+				pointer = f32(e.pos[scroll_axis])
 				if delivery.target == thumb.handle {
 					drag_offset = pointer - track_start - f32(thumb_pos)
 					continue
 				}
 				drag_offset = f32(thumb_size)/2
-			case Pointer_Move: pointer = f32(e.pos[axis])
-			case Pointer_Up: pointer = f32(e.pos[axis])
+			case Pointer_Move: pointer = f32(e.pos[scroll_axis])
+			case Pointer_Up: pointer = f32(e.pos[scroll_axis])
 			case Pointer_Cancel: continue
 			}
-			scroll = -math.remap_clamped(pointer-track_start-drag_offset, 0, f32(travel), 0, f32(ih-oh))
+			next_scroll := -math.remap_clamped(pointer-track_start-drag_offset, 0, f32(travel), 0, f32(ih-oh))
+			if s_scrollbar.controlled {
+				s_scrollbar.scroll^ = next_scroll
+			} else {
+				container := element_parent(scrollbar)
+				element_state(Scroll_Area_Container, container).scroll = next_scroll
+			}
 		}
 	})
 }
+
+scrollbar_begin :: proc (size, min_thumb_size: int, loc := #caller_location) {
+	container := element_state(Scroll_Area_Container, element_curr(), loc)
+	scrollbar_begin_impl(container.axis, size, min_thumb_size, false, 0, 0, nil, loc)
+}
+
+// `total` and `viewport` use the caller's units; the track itself uses UI pixels.
+// `scroll` runs from 0 to -max(total-viewport, 0). Keep it live through frame_end,
+// when the layout reads it and the scrollbar effect writes drag updates.
+scrollbar_controlled_begin :: proc (axis: Axis, size, min_thumb_size, total, viewport: int, scroll: ^f32, loc := #caller_location) {
+	assert(scroll != nil, "controlled scrollbar needs a scroll value")
+	scrollbar_begin_impl(axis, size, min_thumb_size, true, total, viewport, scroll, loc)
+}
+scrollbar_controlled_end :: proc (axis: Axis, size, min_thumb_size, total, viewport: int, scroll: ^f32, loc := #caller_location) {
+	assert(element_matches(Scroll_Area_Scrollbar, loc=loc), loc=loc)
+	element_pop()
+}
+@(deferred_in=scrollbar_controlled_end)
+scrollbar_controlled :: proc (axis: Axis, size, min_thumb_size, total, viewport: int, scroll: ^f32, loc := #caller_location) -> bool {
+	scrollbar_controlled_begin(axis, size, min_thumb_size, total, viewport, scroll, loc)
+	return true
+}
+
 scrollbar_end :: proc (size, min_thumb_size: int, loc := #caller_location) {
 	assert(element_matches(Scroll_Area_Scrollbar, loc=loc), loc=loc)
 	element_pop()

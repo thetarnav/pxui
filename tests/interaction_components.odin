@@ -79,6 +79,31 @@ interaction_scrollbar_frame :: proc (want_dragging: bool, t: ^testing.T) -> (scr
 	return px.scroll_value(h)
 }
 
+controlled_scrollbar_frame :: proc (scroll: ^f32, want_dragging: bool, t: ^testing.T) {
+	px.frame_begin()
+	px.size_px({80, 40})
+	{px.scrollbar_controlled(.H, 4, 8, 100, 50, scroll)
+		{px.scrollbar_thumb()
+			testing.expect(t, px.scrollbar_is_dragging() == want_dragging, "controlled thumb should use built-in capture")
+		}
+	}
+	px.frame_end()
+}
+
+@(test)
+test_controlled_scrollbar_updates_external_scroll_value :: proc (t: ^testing.T) {
+	px.init(context.allocator)
+	defer px.shutdown()
+
+	scroll: f32 = -25
+	controlled_scrollbar_frame(&scroll, false, t)
+	px.pointer_push(px.Pointer_Down{pos={25, 2}, button=.Left})
+	controlled_scrollbar_frame(&scroll, true, t)
+	px.pointer_push(px.Pointer_Move{pos={40, 2}, delta={15, 0}})
+	controlled_scrollbar_frame(&scroll, true, t)
+	testing.expect(t, scroll < -40 && scroll > -45, "drag should update the controlled value over the full scroll range")
+}
+
 @(test)
 test_scrollbar_keeps_capture_outside_until_cancelled :: proc (t: ^testing.T) {
 	px.init(context.allocator)
