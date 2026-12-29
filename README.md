@@ -33,6 +33,12 @@ px.set_default_font_texture(font_token)
 
 These pixel slices are borrowed, read-only data: do not mutate or free them. Font metrics and text measurement remain available without assigning a font texture token. Pass the panel atlas token to `px.nine_slice` and `px.background_texture` alongside the source rectangle.
 
+## Tracing
+
+Build with `-define:PXUI_ENABLE_TRACE=true` and install a `px.set_trace_hook` before the first frame to receive paired begin/end events. `trace_begin` passes the static label and source location to the hook. `trace_end` closes the innermost scope on the same thread. `trace` pairs both calls automatically at block exit. PxUI does not time the scopes or write a report; with no hook installed, it emits nothing. Clear the hook after all traced work has ended.
+
+The optional `trace/` package aggregates nested scope timings through the host logger. Both example frontends install it when tracing is enabled. Try `odin run example/cli -define:PXUI_ENABLE_TRACE=true`, then enter `run 2` and `quit` to see the summary.
+
 ## License
 
 - `pxui` Odin package — [MIT License](./LICENSE.txt)

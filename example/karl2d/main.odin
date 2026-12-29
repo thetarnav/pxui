@@ -43,7 +43,7 @@ main :: proc () {
 
 	/* Logger */
 	context.logger = log.create_console_logger(
-		lowest = .Debug when ODIN_DEBUG else .Warning,
+		lowest = .Debug when ODIN_DEBUG else (.Info when px.ENABLE_TRACE else .Warning),
 	)
 
 	/* Memory Tracking */
@@ -60,6 +60,9 @@ main :: proc () {
 			}
 		}
 	}
+
+	app.trace_init()
+	defer app.trace_fini()
 
 	_ = k2.init(UI_W * PIXEL_SCALE, UI_H * PIXEL_SCALE, "Pixui Example", options = {
 		window_mode = .Windowed_Resizable,

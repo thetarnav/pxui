@@ -18,6 +18,7 @@
 package main
 
 import "core:fmt"
+@require import "core:log"
 import "core:os"
 import "core:strconv"
 import "core:strings"
@@ -29,10 +30,17 @@ UI_W, UI_H :: 320, 200
 // Simulated input state
 State :: struct {
 	ws:          app.Vec2i,
+	quit:        bool,
 	using input: px.Frame_Input,
 }
 
 main :: proc () {
+	when px.ENABLE_TRACE {
+		context.logger = log.create_console_logger(.Info)
+	}
+	app.trace_init()
+	defer app.trace_fini()
+
 	state := State{
 		ws = {UI_W, UI_H},
 	}
@@ -47,7 +55,7 @@ main :: proc () {
 	fmt.println("Pixui CLI — type 'help' for commands, 'quit' to exit.")
 	fmt.println()
 
-	for {
+	for !state.quit {
 		fmt.print("pxui> ")
 		line, ok := read_line()
 		if !ok do break
@@ -67,7 +75,7 @@ run_command :: proc (state: ^State, line: string) {
 	case "help", "?":
 		print_help()
 	case "quit", "exit", "q":
-		os.exit(0)
+		state.quit = true
 	case "run":
 		n_str := "1"
 		if len(args) > 0 do n_str = args[0]
