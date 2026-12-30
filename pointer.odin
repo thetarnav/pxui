@@ -11,17 +11,19 @@ Pointer_Event :: union {
 	Pointer_Down,
 	Pointer_Move,
 	Pointer_Up,
+	Pointer_Wheel,
 	Pointer_Cancel,
 }
 
 Pointer_Down   :: struct {pos: Vec2i, button: Mouse_Button, modifiers: Pointer_Modifiers}
 Pointer_Up     :: struct {pos: Vec2i, button: Mouse_Button}
 Pointer_Move   :: struct {pos: Vec2i, delta: Vec2f}
+Pointer_Wheel  :: struct {pos: Vec2i, delta: Vec2f} // Wheel delta in UI pixels.
 Pointer_Cancel :: struct {}
 
 Pointer_Delivery :: struct {
 	target:  Element_Handle,
-	button:  Mouse_Button,
+	button:  Mouse_Button, // Not applicable to Pointer_Wheel.
 	event:   Pointer_Event,
 	clicked: bool, // release over the original, unmodified hit target
 }
@@ -40,7 +42,7 @@ Pointer_State :: struct {
 // Queue normalized events between frames.
 // The first call selects ordered input for this context;
 // 	don't also supply button snapshots.
-// Time and wheel are still supplied through Frame_Input before frame_begin.
+// Time is still supplied through Frame_Input before frame_begin.
 pointer_push :: proc (event: Pointer_Event) {
 	if !ctx.pointer.ordered {
 		ctx.pointer.ordered = true
@@ -108,6 +110,7 @@ _pointer_frame_begin :: proc () {
 		if pos != p.pos {
 			_pointer_route(Pointer_Move{pos, Vec2f(pos - p.pos)})
 		}
+		if ctx.mouse_wheel != {} do _pointer_route(Pointer_Wheel{pos, ctx.mouse_wheel})
 		for btn in Mouse_Button {
 			if btn     in ctx.mouse_down && btn not_in p.down do _pointer_route(Pointer_Down{pos, btn, {}})
 			if btn not_in ctx.mouse_down && btn     in p.down do _pointer_route(Pointer_Up{pos, btn})
@@ -185,6 +188,16 @@ _pointer_route :: proc (event: Pointer_Event) {
 		clicked := e.button in p.click_candidates && _pointer_hit_root(e.pos) == target
 		p.click_candidates -= {e.button}
 		append(&p.delivered, Pointer_Delivery{target, e.button, event, clicked})
+	case Pointer_Wheel:
+		p.pos = e.pos
+		if e.delta == {} do return
+		for h := _pointer_hit_root(e.pos); el in element_get(h) {
+			if .Capture_Wheel in el.flags {
+				append(&p.delivered, Pointer_Delivery{target=h, event=event})
+				break
+			}
+			h = el.parent
+		}
 	case Pointer_Cancel:
 		for target in p.capture do if target != {} {
 			_pointer_cancel_target(target)

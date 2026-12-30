@@ -212,7 +212,7 @@ slider_begin :: proc (
 				drag_offset = f32(thumb_w)/2
 			case Pointer_Move: pointer = f32(e.pos[axis])
 			case Pointer_Up: pointer = f32(e.pos[axis])
-			case Pointer_Cancel: continue
+			case Pointer_Cancel, Pointer_Wheel: continue
 			}
 			ptr^ = math.remap_clamped(pointer-track_start-drag_offset, 0, f32(avail_w), min, max)
 		}

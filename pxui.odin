@@ -83,7 +83,6 @@ Context :: struct {
 	pointer:           Pointer_State,
 
 	element_hover:     Element_Handle,
-	element_wheel:     Element_Handle,
 }
 ctx: Context
 
@@ -752,7 +751,6 @@ update_screen_rect_and_mouse :: proc () {
 
 	trace("Screen/Interation update")
 
-	ctx.element_wheel = {}
 	ctx.element_hover = {}
 
 	root := element_root()
@@ -793,9 +791,6 @@ update_screen_rect_and_mouse :: proc () {
 			ctx.element_hover = el
 		}
 
-		if el.mouse_in && .Capture_Wheel in el.flags {
-			ctx.element_wheel = el
-		}
 
 		_visit(el.child_last, check_mouse=el.mouse_in)
 
@@ -1302,12 +1297,24 @@ is_released :: proc (btn: Mouse_Button = .Left, h: Element_Handle = {}) -> bool 
 }
 @(require_results)
 is_wheel_in :: proc (h: Element_Handle = {}) -> bool {
-	return element_get_or_curr(h).handle == ctx.element_wheel
+	target := _pointer_handle(h)
+	for delivery in pointer_events() {
+		if delivery.target == target {
+			if _, ok := delivery.event.(Pointer_Wheel); ok do return true
+		}
+	}
+	return false
 }
 
 @(require_results)
-wheel_delta_in :: proc (h: Element_Handle = {}) -> Vec2f {
-	return ctx.mouse_wheel if is_wheel_in(h) else {}
+wheel_delta_in :: proc (h: Element_Handle = {}) -> (delta: Vec2f) {
+	target := _pointer_handle(h)
+	for delivery in pointer_events() {
+		if delivery.target == target {
+			if wheel, ok := delivery.event.(Pointer_Wheel); ok do delta += wheel.delta
+		}
+	}
+	return
 }
 @(require_results)
 wheel_delta_in_axis :: proc (axis: Axis, h: Element_Handle = {}) -> f32 {

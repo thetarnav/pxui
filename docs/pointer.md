@@ -4,16 +4,16 @@ PxUI separates **hover**, **capture**, and **click**. Hover follows the pointer.
 
 ## Host input and frame timing
 
-The host supplies time and wheel through `frame_set_input(Frame_Input)` before `frame_begin`. There are two ways to supply the pointer:
+The host supplies time through `frame_set_input(Frame_Input)` before `frame_begin`. There are two ways to supply the pointer:
 
 | Mode | Host provides | What PxUI can recover |
 | --- | --- | --- |
-| Snapshot (the Karl2D example) | `mouse_pos` and the current `mouse_down` set in `Frame_Input` | One inferred transition per button per frame, at the sampled position. Capture still persists across frames. |
-| Ordered (Origami) | Calls to `pointer_push` between frames | Every down, move, up, and cancellation in order, at the coordinates carried by each event. |
+| Snapshot (the Karl2D example) | `mouse_pos`, the current `mouse_down` set, and `mouse_wheel` in `Frame_Input` | One inferred transition per button per frame, at the sampled position. Capture still persists across frames. |
+| Ordered (Origami) | Calls to `pointer_push` between frames | Every down, move, up, wheel, and cancellation in order, at the coordinates carried by each event. |
 
 Suppose a button is up at frame A, then the user presses and releases it before frame B. The snapshot is `up → up`, identical to doing nothing. In ordered mode, `Down(A)` and `Up(A)` at the same element both arrive in frame B, so the component sees a press, a release, and a click. A second example: if a down happens over a thumb and the pointer moves outside before the frame, ordered input captures the thumb first; a snapshot can only infer a down at the later, outside position.
 
-In ordered mode, the first `pointer_push` opts the context into events until shutdown. Do not mix in button snapshots after that. Initialize and lay out at least one frame before expecting events to hit an element. `Pointer_Down` carries position, button, and the host's modifier set at that instant; `Pointer_Up` carries position and button. `Pointer_Move` carries absolute position and relative delta. Convert both to PxUI layout coordinates before submitting them. Send `Pointer_Cancel{}` when the window loses focus; the backend still has to deliver OS motion and button-up outside the window if that behavior is wanted. PxUI capture is not OS mouse capture. Wheel is a separate frame input, not a queued pointer event.
+In ordered mode, the first `pointer_push` opts the context into events until shutdown. Do not mix in button or wheel snapshots after that. Initialize and lay out at least one frame before expecting events to hit an element. `Pointer_Down` carries position, button, and the host's modifier set at that instant; `Pointer_Up` carries position and button. `Pointer_Move` carries absolute position and relative delta. Convert both to PxUI layout coordinates before submitting them. Send `Pointer_Cancel{}` when the window loses focus; the backend still has to deliver OS motion and button-up outside the window if that behavior is wanted. PxUI capture is not OS mouse capture. `Pointer_Wheel` carries the position at the time of scrolling and a delta in UI pixels. Snapshot hosts instead supply one aggregate wheel delta at the sampled `mouse_pos`.
 
 Routing at `frame_begin` uses the last completed layout, before frame-local state is cleared for rebuilding. Therefore a down targets what the user saw, not whatever new geometry a component generates in reaction to it. Hover is updated separately after the new layout. When an element disappears, the normal element cleanup pass cancels any held capture (including an element kept alive for exit animation). If a previously captured element is no longer interactable, the next `frame_begin` cancels it before processing more input. Cancellation is not a release or a click.
 
@@ -25,13 +25,19 @@ Routing at `frame_begin` uses the last completed layout, before frame-local stat
 
 For example, a scrollbar thumb can declare `pointer_capture_button(.Left)` so a styling panel inside it cannot steal the drag. The scrollbar uses ownership rather than hover to pick its grabbed style. Origami declares `pointer_capture_descendants(.Pan)` on the canvas so a Space-modified press can pan over a node without the node receiving it. PxUI only sees `.Pan`; the host decides that Space means pan.
 
+## Wheel routing
+
+Wheel events do not acquire a button capture or use an existing one. For each event, PxUI hit-tests at its position, then walks from the hit element toward the root. The first element that declared `captures_wheel()` receives the entire event; without one, the event is discarded. An overlapping sibling blocks elements behind it even if the sibling has no wheel handler. This lets a scroll area take precedence over a canvas while leaving the canvas free to zoom where it is the target.
+
+Use `is_wheel_in` to check for a delivery and `wheel_delta_in` (or its axis helpers) to sum the delivered deltas. Read `Pointer_Wheel` deliveries from `pointer_events()` when you need each event's position or order. The delivery's `button` field does not apply to wheel events.
+
 ## Public procedures
 
 Unless stated otherwise, button arguments default to `.Left` and an omitted element handle means the current element. Declare capture rules while building the element, so they are available when the next frame processes input.
 
 | Procedure | What it does |
 | --- | --- |
-| `frame_set_input` | Sets the frame snapshot before `frame_begin`. In ordered mode, the router supplies pointer fields; time and wheel still come from the snapshot. |
+| `frame_set_input` | Sets the frame snapshot before `frame_begin`. In ordered mode, the router supplies pointer fields; time still comes from the snapshot. |
 | `pointer_push` | Appends one normalized event to the queue. It does not dispatch immediately. |
 | `pointer_capture_button` | Declares that this element can acquire a button press on its own surface or a descendant. This is a rule for future downs, not an operation on an existing capture. |
 | `pointer_capture_descendants` | Declares an override for a host-supplied modifier. It applies within this subtree and takes precedence over default button declarations. |
@@ -55,7 +61,7 @@ The router is in [`pointer.odin`](../pointer.odin). `Pointer_State` stores the p
 | `_pointer_target_is_interactable` | Walks an owner's parent chain, rejecting missing or disconnected elements and any non-interactable ancestor. |
 | `_pointer_hit_root` | Rejects an unlaid-out root and positions outside it, then starts hit testing. |
 | `_pointer_hit` | Walks children from last to first, recursively descending through hit interactable bounds. If no child hits, returns the parent. |
-| `_pointer_route` | Reduces one event: deduplicates button edges, selects the down owner, forwards captured moves, resolves release and click, or clears all captures and physical-down state on host cancellation. |
+| `_pointer_route` | Reduces one event: deduplicates button edges, selects the down owner, forwards captured moves, resolves release and click, routes wheel to the nearest opted-in ancestor, or clears all captures and physical-down state on host cancellation. |
 | `_pointer_cancel_target` | Clears capture and click eligibility for every button held by this target and appends cancellation deliveries. It does not clear physical-down state on element removal; any later up simply clears that button. |
 | `_pointer_handle` | Resolves an omitted handle to the current element for public queries. |
 | `_pointer_find` | Scans deliveries backward for the latest event of a given type, owner, and button. |

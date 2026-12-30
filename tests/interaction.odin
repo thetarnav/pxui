@@ -28,6 +28,61 @@ interaction_scene :: proc (parent, child, overlay: ^px.Element_Handle, capture_p
 }
 
 @(test)
+test_wheel_routes_by_event_position_to_nearest_capture_ancestor :: proc (t: ^testing.T) {
+	px.init(context.allocator)
+	defer px.shutdown()
+
+	build :: proc () -> (canvas, list: px.Element_Handle) {
+		{test_node("canvas", 1)
+			px.size_px({100, 100})
+			px.captures_wheel()
+			canvas = px.element_curr().handle
+			{test_node("list", 2)
+				px.size_px({30, 30})
+				px.captures_wheel()
+				list = px.element_curr().handle
+				{test_node("row", 3)
+					px.size_px({20, 20})
+				}
+			}
+		}
+		{test_node("overlay", 4)
+			px.pos_set({50, 50})
+			px.size_px({25, 25})
+		}
+		return
+	}
+
+	begin_interaction_frame()
+	canvas, list := build()
+	px.frame_end()
+
+	px.frame_set_input({mouse_pos={5, 5}, mouse_wheel={0, -10}})
+	begin_interaction_frame()
+	testing.expect(t, px.wheel_delta_in(list) == px.Vec2f{0, -10})
+	testing.expect(t, !px.is_wheel_in(canvas))
+	_, _ = build()
+	px.frame_end()
+
+	px.frame_set_input({})
+	px.pointer_push(px.Pointer_Wheel{pos={5, 5}, delta={0, -20}})
+	px.pointer_push(px.Pointer_Wheel{pos={60, 60}, delta={0, -100}})
+	px.pointer_push(px.Pointer_Wheel{pos={85, 85}, delta={0, 40}})
+	begin_interaction_frame()
+	testing.expect(t, px.wheel_delta_in(list) == px.Vec2f{0, -20})
+	testing.expect(t, px.wheel_delta_in(canvas) == px.Vec2f{0, 40})
+	testing.expect(t, len(px.pointer_events()) == 2)
+	testing.expect(t, px.pointer_capture_owner() == {})
+	_, _ = build()
+	px.frame_end()
+
+	begin_interaction_frame()
+	testing.expect(t, px.wheel_delta_in(list) == px.Vec2f{})
+	_, _ = build()
+	px.frame_end()
+}
+
+@(test)
 test_pointer_down_uses_topmost_deepest_target :: proc (t: ^testing.T) {
 	px.init(context.allocator)
 	defer px.shutdown()

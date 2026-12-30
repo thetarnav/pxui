@@ -440,7 +440,7 @@ scrollbar_begin_impl :: proc (axis: Axis, size, min_thumb_size: int, controlled:
 				drag_offset = f32(thumb_size)/2
 			case Pointer_Move: pointer = f32(e.pos[scroll_axis])
 			case Pointer_Up: pointer = f32(e.pos[scroll_axis])
-			case Pointer_Cancel: continue
+			case Pointer_Cancel, Pointer_Wheel: continue
 			}
 			next_scroll := -math.remap_clamped(pointer-track_start-drag_offset, 0, f32(travel), 0, f32(ih-oh))
 			if s_scrollbar.controlled {
