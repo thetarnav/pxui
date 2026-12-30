@@ -6,6 +6,7 @@ import "core:strings"
 import "core:sync"
 import "core:testing"
 import "core:thread"
+import "core:time"
 
 _log_test_mutex: sync.Mutex
 
@@ -92,6 +93,17 @@ test_log_concurrent_and_repeated_scopes_merge :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_log_timing_stddev_uses_population_spread :: proc(t: ^testing.T) {
+	node: Log_Node
+	_log_record_duration(&node, time.Duration(1) * time.Millisecond)
+	_log_record_duration(&node, time.Duration(2) * time.Millisecond)
+	_log_record_duration(&node, time.Duration(3) * time.Millisecond)
+
+	testing.expect_value(t, node.runs, 3)
+	testing.expect_value(t, _log_stddev(node), time.Duration(816_496))
+}
+
+@(test)
 test_log_emits_one_multiline_summary :: proc (t: ^testing.T) {
 	sync.mutex_lock(&_log_test_mutex)
 	defer sync.mutex_unlock(&_log_test_mutex)
@@ -109,7 +121,7 @@ test_log_emits_one_multiline_summary :: proc (t: ^testing.T) {
 				c := cast(^Capture)data
 				c.calls += 1
 				c.has_hierarchy = level == .Info && strings.contains(text, "\nparent avg=") &&
-					strings.contains(text, "\n  child avg=") && strings.contains(text, "runs=1")
+					strings.contains(text, "\n  child avg=") && strings.contains(text, "stddev=") && strings.contains(text, "runs=1")
 			},
 		}
 

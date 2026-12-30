@@ -67,9 +67,7 @@ test-one:
 
 # Run the headless CPU frame-time benchmarks (no renderer needed).
 bench:
-	mkdir -p build
-	odin run benchmarks/frame -o:speed -out:build/bench-frame
-	odin run benchmarks/siblings -o:speed -out:build/bench-siblings
+	odin run benchmarks -o:speed -define:PXUI_ENABLE_TRACE=true -out:build/bench -- $(BENCH_ARGS)
 
 clean:
 	rm -f pxui_example pxui_cli pxui_karl2d

@@ -3,6 +3,7 @@ package pxui_trace
 import "base:runtime"
 import "core:fmt"
 import "core:log"
+import "core:math"
 import "core:strings"
 import "core:sync"
 import "core:time"
@@ -27,6 +28,8 @@ import "core:time"
 	min:          time.Duration,
 	max:          time.Duration,
 	runs:         int,
+	mean:         f64,
+	m2:           f64,
 }
 
 @(private) _log_mutex: sync.Mutex
@@ -93,6 +96,24 @@ begin :: proc (label: string, loc := #caller_location) {
 	_log_stack.current_node = node
 }
 
+@(private) _log_record_duration :: proc(node: ^Log_Node, elapsed: time.Duration) {
+	node.total += elapsed
+	node.runs += 1
+	node.max = max(node.max, elapsed)
+	node.min = elapsed if node.runs == 1 || elapsed < node.min else node.min
+
+	// Welford's online algorithm keeps inclusive timing spread in constant space.
+	x := f64(elapsed)
+	delta := x - node.mean
+	node.mean += delta / f64(node.runs)
+	node.m2 += delta * (x - node.mean)
+}
+
+@(private) _log_stddev :: proc(node: Log_Node) -> time.Duration {
+	if node.runs == 0 do return 0
+	return time.Duration(math.sqrt(node.m2 / f64(node.runs)))
+}
+
 end :: proc () {
 	if _log_stack.depth == 0 do return
 	_log_stack.depth -= 1
@@ -111,11 +132,7 @@ end :: proc () {
 
 	sync.mutex_lock(&_log_mutex)
 	if _log_initialized && scope.node < len(_log_nodes) {
-		node := &_log_nodes[scope.node]
-		node.total += elapsed
-		node.runs += 1
-		node.max = max(node.max, elapsed)
-		node.min = elapsed if node.runs == 1 || elapsed < node.min else node.min
+		_log_record_duration(&_log_nodes[scope.node], elapsed)
 	}
 	sync.mutex_unlock(&_log_mutex)
 }
@@ -130,9 +147,10 @@ end :: proc () {
 @(private) _log_report_node :: proc (sb: ^strings.Builder, index, depth: int) {
 	node := _log_nodes[index]
 	avg := node.total / time.Duration(node.runs)
+	stddev := _log_stddev(node)
 	strings.write_byte(sb, '\n')
 	for _ in 0..<depth do strings.write_string(sb, "  ")
-	fmt.sbprintf(sb, "%s avg=%v min=%v max=%v total=%v runs=%d", node.name, avg, node.min, node.max, node.total, node.runs)
+	fmt.sbprintf(sb, "%s avg=%v min=%v max=%v stddev=%v total=%v runs=%d", node.name, avg, node.min, node.max, stddev, node.total, node.runs)
 	child := node.first_child
 	for child != 0 {
 		_log_report_node(sb, child, depth+1)
