@@ -10,3 +10,7 @@ Components in `input.odin`, `layout.odin`, `virtual.odin`, and `text.odin` are e
 - Add behavior tests in the external `tests` package. Exercise the API as a caller would, including styling descendants in drag fixtures and testing both inside and outside release. Run `make check test`; the test target runs serially because the UI context is package-global.
 
 See [Pointer input and capture](docs/pointer.md) for a worked example of this boundary.
+
+## Nested submodules
+
+`bmfont/` and `atlas-builder/` are Git submodules. When changing one of their revisions, commit the updated gitlink in PxUI. Downstream repositories that pin PxUI (Origami uses it at `pxui/`) must then update and commit their PxUI gitlink.
