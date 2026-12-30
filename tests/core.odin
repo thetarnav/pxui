@@ -296,3 +296,165 @@ test_content_height_depends_on_fill_width :: proc (t: ^testing.T) {
 	  paragraph-like (0,0) (36,24)
 	```)
 }
+
+// root 100x80
+// +-- viewport (40x24, max height 80)
+//     +-- content (40x24)
+@(test)
+test_content_height_below_max_height_fill :: proc (t: ^testing.T) {
+	scope_layout_test({100, 80})
+
+	{test_node("viewport")
+		px.width(40)
+		px.height(px.CONTENT)
+		px.max_height_fill()
+
+		{test_node("content")
+			px.size_hv(px.FILL, 24)
+		}
+	}
+
+	frame_end_expect_layout_tree(t, ```
+	root (0,0) (100,80)
+	  viewport (0,0) (40,24)
+	    content (0,0) (40,24)
+	```)
+}
+
+// root 120x60 (50px inner height)
+// +-- below-min (20px viewport, 12px stack)
+// +-- fits      (32px viewport, 32px stack)
+// +-- overflow  (50px viewport, 56px stack)
+@(test)
+test_stacked_content_height_clamps_to_min_and_max_height_fill :: proc (t: ^testing.T) {
+	layout_rows :: proc () {
+		list := px.element_curr()
+		row_id: px.Element_Handle
+		first, has_first := px.each_element_layout_child(list, &row_id)
+		second, has_second := px.each_element_layout_child(list, &row_id)
+		assert(has_first && has_second)
+		second_top := px.element_bounds(first, .Y) + 2
+		px.element_set_top(second, second_top)
+		px.element_set_inner_bounds(list, .Y, second_top + px.element_bounds(second, .Y))
+	}
+
+	scope_layout_test({120, 60})
+	px.padding_set(px.Insets{t=3, b=7})
+
+	cases := [?]struct {name: string, rows: [2]int}{
+		{"below-min", {4, 6}},
+		{"fits", {12, 18}},
+		{"overflow", {24, 30}},
+	}
+	for c, i in cases {
+		test_node(c.name, i+1)
+		px.pos_left(i * 40)
+		px.width(40)
+		px.height(px.CONTENT)
+		px.min_height(20)
+		px.max_height_fill()
+
+		{test_node("stack")
+			px.width_fill()
+			px.layout_axis(.Y, layout_rows)
+
+			{test_node("first")
+				px.size_hv(px.FILL, c.rows[0])
+			}
+			{test_node("second")
+				px.size_hv(px.FILL, c.rows[1])
+			}
+		}
+	}
+
+	frame_end_expect_layout_tree(t, ```
+	root (0,0) (120,60)
+	  below-min (0,3) (40,20)
+	    stack (0,3) (40,12)
+	      first (0,3) (40,4)
+	      second (0,9) (40,6)
+	  fits (40,3) (40,32)
+	    stack (40,3) (40,32)
+	      first (40,3) (40,12)
+	      second (40,17) (40,18)
+	  overflow (80,3) (40,50)
+	    stack (80,3) (40,56)
+	      first (80,3) (40,24)
+	      second (80,29) (40,30)
+	```)
+}
+
+// root 40x40 (36px inner width)
+// +-- wrap (30x8, fits both children in one row using the available width)
+//     +-- first (12x8), second (16x8), gap 2
+@(test)
+test_content_width_wraps_using_available_parent_space :: proc (t: ^testing.T) {
+	arrange_row :: proc () {
+		el := px.element_curr()
+		first := px.element_get_assert(el.child_first)
+		second := px.element_get_assert(first.next)
+		second_left := px.element_bounds(first, .X) + 2
+		row_width := second_left + px.element_bounds(second, .X)
+		if row_width <= px.element_inner_available_bounds(el, .X) {
+			px.element_set_left(second, second_left)
+			px.element_set_inner_bounds(el, .X, row_width)
+		} else {
+			px.element_set_top(second, px.element_bounds(first, .Y))
+			px.element_set_inner_bounds(el, .Y, px.element_bounds(first, .Y) + px.element_bounds(second, .Y))
+		}
+	}
+
+	scope_layout_test({40, 40})
+	px.padding_set(px.Insets{l=2, r=2})
+
+	{test_node("wrap")
+		px.max_width_fill()
+		px.layout_axis(.Y, arrange_row, deps={.X, .Y})
+		{test_node("first")
+			px.size_px({12, 8})
+		}
+		{test_node("second")
+			px.size_px({16, 8})
+		}
+	}
+
+	frame_end_expect_layout_tree(t, ```
+	root (0,0) (40,40)
+	  wrap (2,0) (30,8)
+	    first (2,0) (12,8)
+	    second (16,0) (16,8)
+	```)
+}
+
+// root 80x60 (50px inner height)
+// +-- measured (40x50, callback requests 64px of inner height)
+//     +-- content (40x64, overflows the capped element)
+@(test)
+test_content_height_fill_cap_applies_to_callback_measurement :: proc (t: ^testing.T) {
+	measure_content :: proc () {
+		el := px.element_curr()
+		child := px.element_get_assert(el.child_first)
+		px.element_set_inner_bounds(el, .Y, px.element_bounds(child, .Y))
+	}
+
+	scope_layout_test({80, 60})
+	px.padding_set(px.Insets{t=3, b=7})
+
+	{test_node("measured")
+		px.width(40)
+		px.height(px.CONTENT)
+		px.max_height_fill()
+		px.padding_set(px.Insets{t=2, b=4})
+		px.layout_axis(.Y, measure_content, deps={.Y})
+
+		{test_node("content")
+			px.size_hv(px.FILL, 64)
+		}
+	}
+
+	frame_end_expect_layout_tree(t, ```
+	root (0,0) (80,60)
+	  measured (0,3) (40,50)
+	    content (0,5) (40,64)
+	```)
+}

@@ -147,6 +147,50 @@ test_scroll_area_component :: proc (t: ^testing.T) {
 	```)
 }
 
+// root 90x40
+// +-- scroll areas (30px wide, min height 16, cap at 40)
+//     +-- stacks of natural heights 10, 25, and 55
+@(test)
+test_scroll_area_with_content_height_and_fill_cap :: proc (t: ^testing.T) {
+	scope_layout_test({90, 40})
+
+	rows := [?][2]int{{3, 5}, {10, 13}, {20, 33}}
+	for pair, i in rows {
+		px.scroll_area(.V, i+1)
+		px.pos_left(i * 30)
+		px.width(30)
+		px.height(px.CONTENT)
+		px.min_height(16)
+		px.max_height_fill()
+
+		{px.v_stack(gap=2)
+			px.width_fill()
+			{test_node("first")
+				px.size_hv(px.FILL, pair[0])
+			}
+			{test_node("second")
+				px.size_hv(px.FILL, pair[1])
+			}
+		}
+	}
+
+	frame_end_expect_layout_tree(t, ```
+	root (0,0) (90,40)
+	  Scroll_Area_Container (0,0) (30,16)
+	    Stack (0,0) (30,10)
+	      first (0,0) (30,3)
+	      second (0,5) (30,5)
+	  Scroll_Area_Container (30,0) (30,25)
+	    Stack (30,0) (30,25)
+	      first (30,0) (30,10)
+	      second (30,12) (30,13)
+	  Scroll_Area_Container (60,0) (30,40)
+	    Stack (60,0) (30,55)
+	      first (60,0) (30,20)
+	      second (60,22) (30,33)
+	```)
+}
+
 // root 80x40
 // +-- Scroll_Area_Container (80x40)
 // |   +-- content (80x80)

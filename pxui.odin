@@ -556,6 +556,7 @@ _solve_layout :: proc (el: ^Element) #no_bounds_check {
 
 		is_top_down  := _element_size_is_top_down(el, axis)
 		is_bottom_up := _element_size_is_bottom_up(el, axis)
+		content_with_parent_limits := is_top_down && _element_size_prefers_content(el, axis)
 
 		// Visit parent dep
 		if is_top_down {
@@ -588,28 +589,36 @@ _solve_layout :: proc (el: ^Element) #no_bounds_check {
 			                    lt(el.margin)[axis] +
 			                    rb(el.margin)[axis]
 
-			if is_top_down {
-				parent := element_parent(el)
-				assert(parent.size_set[axis])
-				parent_size := .Position_Absolute in el.flags \
-				               	? element_box_size(parent, axis) \
-				               	: element_inner_bounds(parent, axis)
-				_element_set_ref_size(el, axis, parent_size)
+			if is_top_down && !content_with_parent_limits {
+				_element_set_ref_size(el, axis, _element_parent_ref_size(el, axis))
 			}
 			else if is_bottom_up {
+				content := el.size_ref[axis]
+				insets := lt(el.margin)[axis]  + rb(el.margin)[axis] +
+				          lt(el.padding)[axis] + rb(el.padding)[axis]
+				if is_top_down {
+					content = max(content, insets)
+				}
 				child_id: Element_Handle
+				has_content := false
 				for child in each_element_layout_child(el, &child_id) {
+					has_content = true
 					if _element_size_is_top_down(child, axis) {
-						// A top-down child can still have an intrinsic minimum (e.g. Fill with min=Content)
-						// Include intrinsic minimum before resolving full child size.
-						element_expand_inner_bounds(el, axis, _element_intrinsic_bounds(child, axis))
+						// Use the child's intrinsic contribution before resolving its parent-relative size.
+						content = max(content, _element_intrinsic_bounds(child, axis) + insets)
 						continue
 					}
 
 					assert(child.size_set[axis])
-					element_expand_inner_bounds(el, axis, element_bounds(child, axis))
+					content = max(content, element_bounds(child, axis) + insets)
+				}
+				if is_top_down || has_content {
+					_element_set_ref_size(el, axis, content)
 				}
 			}
+		} else if content_with_parent_limits {
+			// A parent layout may have assigned bounds before this axis was visited.
+			_element_set_ref_size(el, axis, el.size_ref[axis])
 		}
 
 		if is_bottom_up {
@@ -645,8 +654,13 @@ _element_size_is_top_down :: proc (el: ^Element, axis: Axis) -> bool #no_bounds_
 	#partial switch _ in el.max[axis]  {case Fill, f32: return true}
 	return false
 }
+_element_size_prefers_content :: proc (el: ^Element, axis: Axis) -> bool #no_bounds_check {
+	#partial switch _ in el.size[axis] {case nil, Content: return true} // nil defaults to Content
+	return false
+}
+
 _element_size_is_bottom_up :: proc (el: ^Element, axis: Axis) -> bool #no_bounds_check {
-	#partial switch _ in el.size[axis] {case nil, Content: return true} // el.size nil defaults to Content behavior
+	if _element_size_prefers_content(el, axis) do return true
 	#partial switch _ in el.min[axis]  {case Content: return true}
 	#partial switch _ in el.max[axis]  {case Content: return true}
 	return el.layout[axis].cb != nil && axis in el.layout[axis].deps // layout callback should know the size of it's children
@@ -687,8 +701,41 @@ _element_intrinsic_bounds :: proc(el: ^Element, axis: Axis) -> int {
 	return clamp(size, minimum, maximum)
 }
 
+_element_parent_ref_size :: proc (el: ^Element, axis: Axis, parent: ^Element = nil) -> int {
+	parent := parent if parent != nil else element_parent(el)
+	assert(parent.size_set[axis])
+	return element_box_size(parent, axis) if .Position_Absolute in el.flags else element_inner_bounds(parent, axis)
+}
+
+// Space a layout callback can use for wrapping. Content with a parent-relative
+// limit may have measured smaller than the space available for arranging it.
+// Other sizing rules use the currently resolved inner bounds.
+@(require_results)
+element_inner_available_bounds :: proc (h: Element_Handle = {}, axis: Axis, loc := #caller_location) -> int {
+	axis_bounds_check(axis, loc)
+	el := element_get_or_curr(h, loc)
+	if _element_size_prefers_content(el, axis) && _element_size_is_top_down(el, axis) {
+		parent := element_parent(el, loc)
+		if parent.size_set[axis] {
+			parent_ref := _element_parent_ref_size(el, axis, parent)
+			available := _placement_calc_ref_size(el, axis, parent_ref, parent_ref)
+			return _placement_ref_to_box_size(el, axis, available) - lt(el.padding)[axis] - rb(el.padding)[axis]
+		}
+	}
+	return element_inner_bounds(el, axis, loc)
+}
+
 _element_set_ref_size :: proc (el: ^Element, axis: Axis, ref: int) #no_bounds_check {
-	el.size_ref[axis] = _placement_calc_ref_size(el, axis, ref, ref)
+	if _element_size_prefers_content(el, axis) && _element_size_is_top_down(el, axis) {
+		// Relative limits use the parent's available space, not the measured or assigned content size.
+		parent := element_parent(el)
+		el.size_ref[axis] = ref
+		if parent.size_set[axis] {
+			el.size_ref[axis] = _placement_calc_ref_size(el, axis, _element_parent_ref_size(el, axis, parent), ref)
+		}
+	} else {
+		el.size_ref[axis] = _placement_calc_ref_size(el, axis, ref, ref)
+	}
 	el.size_set[axis] = true
 }
 

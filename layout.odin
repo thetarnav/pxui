@@ -81,8 +81,8 @@ _flex_update_layout :: proc (el: ^Element, $AXIS: Axis, gap: Vec2i = 0) {
 
 	PERP :: Axis((int(AXIS) + 1) % 2)
 
-	// Max size on the axis = inner bounds (area available to children).
-	max_size := element_inner_bounds(el, AXIS)
+	// Wrapping can use the available space even when the box is content-sized.
+	max_size := element_inner_available_bounds(el, AXIS)
 
 	// Position first child at the start of the reference plane.
 	element_set_pos(prev, {0, 0})
