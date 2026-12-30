@@ -219,7 +219,6 @@ slider_begin :: proc (
 	}, loc=loc)
 }
 slider_end :: proc (value: ^f32 = nil, min: f32 = 0, max: f32 = 1, axis: Axis = .X, #any_int id: u64 = 0, loc := #caller_location) {
-	_ = value; _ = min; _ = max; _ = axis
 	assert(element_matches(Slider, id, loc=loc), loc=loc)
 	element_pop()
 }
