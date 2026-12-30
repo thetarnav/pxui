@@ -118,7 +118,28 @@ Same grouped fixture and host as the draw-buffer comparison, pinned to CPU 3. Fi
 
 See the [benchmark instructions](../benchmarks/README.md) for the stride switch used in the comparison.
 
-## Cumulative engine comparison
+## Final cumulative comparison on `dev`
+
+Compared pre-exploration `3f64175` with the merged runtime and benchmark commit `8a4eac2`. Both binaries used byte-identical fixture sources and the same pinned submodules. Linux amd64, i5-8265U, Odin `dev-2026-12:0cb00f889`, `-o:speed`, CPU 3. Each table cell is the median across three alternating invocations; each invocation reports five trial means summarized by their median. No transitions are declared in the grouped fixture. All figures are CPU time in µs/frame; the runtime changes are measured together, not attributed to one optimization.
+
+| Live elements | Churn | Frame begin before → after | Build before → after | Frame end before → after | Draw before → after | Total before → after | Less total time |
+|---:|:---:|---:|---:|---:|---:|---:|---:|
+| 133 | no | 6.6 → 3.8 | 16.9 → 7.8 | 11.4 → 11.1 | 8.7 → 8.9 | 43.4 → 32.2 | 26% |
+| 133 | yes | 7.0 → 4.3 | 22.7 → 21.0 | 13.3 → 12.5 | 8.9 → 9.0 | 51.6 → 46.5 | 10% |
+| 1,651 | no | 106.5 → 58.9 | 226.0 → 114.0 | 179.0 → 170.8 | 120.7 → 127.5 | 630.1 → 471.2 | 25% |
+| 1,651 | yes | 118.3 → 63.4 | 322.8 → 298.9 | 229.7 → 208.7 | 129.4 → 139.4 | 800.1 → 715.8 | 11% |
+| 7,921 | no | 1,180.1 → 714.2 | 1,954.9 → 1,044.9 | 2,328.7 → 1,987.0 | 1,278.4 → 1,070.3 | 6,743.9 → 4,816.4 | 29% |
+| 7,921 | yes | 1,268.9 → 740.7 | 2,682.6 → 2,220.8 | 2,907.2 → 2,440.6 | 1,476.5 → 1,249.0 | 8,297.4 → 6,639.8 | 20% |
+
+| 1,200-sibling pattern | Build before → after | Total before → after | Less total time |
+|---|---:|---:|---:|
+| Ordered | 8,020.3 → 43.5 | 8,308.2 → 260.9 | 97% |
+| Reverse every other frame | 7,958.8 → 6,603.2 | 8,234.6 → 6,860.0 | 17% |
+| Replace all IDs every third frame | 16,470.6 → 11,364.4 | 16,884.2 → 11,682.0 | 31% |
+
+The reversal result is cumulative: the cursor-only experiment was modestly slower for that pattern and remains quadratic. These fixtures exclude rendering and real application logic. Baseline `make test check` passed 54 tests; merged `dev` passed 61, and `make bench` ran both fixtures.
+
+## Historical incremental comparison
 
 First invocation of each binary from one alternated run, whole-frame µs; the reverse-order second pass had the same direction from baseline to all changes. The tiny differences between the two final builds on stable trees are not a pool adoption signal; the pool column is a removed experiment.
 
