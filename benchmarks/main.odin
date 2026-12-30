@@ -7,20 +7,20 @@ import "core:os"
 import px ".."
 import trace "../trace"
 
-Scenario_Kind :: enum {frame, siblings}
-Scenario :: union {Frame_Config, Siblings_Config}
+Scenario_Kind   :: enum {frame, siblings}
+Scenario        :: union {Frame_Config, Siblings_Config}
 Churn_Selection :: enum {both, stable, churn}
 
 Options :: struct {
-	overflow: [dynamic]Scenario_Kind `usage:"Scenarios to run: frame, siblings (default: both)"`,
-	frames: int `usage:"Measured frames per trial (1..1000000)"`,
-	warmup: int `usage:"Unmeasured frames per trial (0..1000000)"`,
-	trials: int `usage:"Independent trials (1..1000000)"`,
-	groups: int `usage:"Frame scenario: groups of 32 leaves (0 sweeps 4, 50, 240)"`,
-	churn: Churn_Selection `usage:"Frame scenario: stable, churn, or both"`,
-	transition_stride: int `usage:"Frame scenario: declare a width transition every N leaves (0 disables them)"`,
-	siblings: int `usage:"Sibling scenario: number of root siblings (1..4999)"`,
-	pattern: Sibling_Pattern `usage:"Sibling scenario: ordered, reversed, churn, or all"`,
+	overflow:          [dynamic]Scenario_Kind `usage:"Scenarios to run: frame, siblings (default: both)"`,
+	frames:            int                    `usage:"Measured frames per trial (1..1000000)"`,
+	warmup:            int                    `usage:"Unmeasured frames per trial (0..1000000)"`,
+	trials:            int                    `usage:"Independent trials (1..1000000)"`,
+	groups:            int                    `usage:"Frame scenario: groups of 32 leaves (0 sweeps 4, 50, 240)"`,
+	churn:             Churn_Selection        `usage:"Frame scenario: stable, churn, or both"`,
+	transition_stride: int                    `usage:"Frame scenario: declare a width transition every N leaves (0 disables them)"`,
+	siblings:          int                    `usage:"Sibling scenario: number of root siblings (1..4999)"`,
+	pattern:           Sibling_Pattern        `usage:"Sibling scenario: ordered, reversed, churn, or all"`,
 }
 
 bench_defaults :: proc () -> Options {
@@ -37,8 +37,9 @@ invalid_option :: proc (opts: Options) -> string {
 	return ""
 }
 
+#assert(px.ENABLE_TRACE, "Build benchmarks with -define:PXUI_ENABLE_TRACE=true")
+
 main :: proc () {
-	#assert(px.ENABLE_TRACE, "Build benchmarks with -define:PXUI_ENABLE_TRACE=true")
 	opts := bench_defaults()
 	defer delete(opts.overflow)
 	flags.parse_or_exit(&opts, os.args, .Unix)
@@ -48,10 +49,12 @@ main :: proc () {
 	}
 
 	context.logger = log.create_console_logger(.Info, opt={})
+
 	fmt.printf("Trace-enabled: %d measured frames, %d warm-up frames, %d trials per case\n", opts.frames, opts.warmup, opts.trials)
+
 	scenarios := opts.overflow[:]
-	defaults := [?]Scenario_Kind{.frame, .siblings}
-	if len(scenarios) == 0 do scenarios = defaults[:]
+	if len(scenarios) == 0 do scenarios = {.frame, .siblings}
+
 	for scenario in scenarios {
 		switch scenario {
 		case .frame:    run_frame_scenarios(opts)
