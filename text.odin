@@ -8,8 +8,7 @@ import "./bmfont"
 Text :: struct {}
 
 text :: proc (str: string, color: Color = 255, loc := #caller_location) {
-	element_push(Text, loc=loc)
-	defer element_pop()
+	element(Text, loc=loc)
 
 	flag(.Non_Interactable)
 
@@ -23,8 +22,7 @@ textf :: proc (str: string, args: ..any, color: Color = 255, loc := #caller_loca
 Paragraph :: struct {str: string, color: Color}
 paragraph :: proc (str: string, color: Color = 255, loc := #caller_location) {
 
-	s := element_push(Paragraph, loc=loc)
-	defer element_pop()
+	s := element(Paragraph, loc=loc)
 
 	width_fill()
 	flag(.Non_Interactable)

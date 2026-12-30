@@ -12,9 +12,8 @@ virtual_stack :: proc (
 	gap: int = 0, padding: int = 0,
 	#any_int id: u64 = 0, loc := #caller_location,
 ) {
-	s := element_push(Virtual_Stack, id, loc)
+	s := element(Virtual_Stack, id, loc)
 	s^ = {length, height, scroll, overscan, child, data, axis, gap, padding}
-	defer element_pop()
 
 	size_axis_fill(perp(axis), loc=loc)
 	size_axis_px(axis, (height + gap) * length - gap + padding * 2, loc=loc)

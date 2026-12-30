@@ -314,6 +314,12 @@ element_pop :: proc () {
 element_begin :: element_push
 element_end   :: element_pop
 
+@(deferred_none=element_pop)
+element :: #force_inline proc ($T: typeid, #any_int id: u64 = 0, loc := #caller_location) -> ^T {
+	ptr := _element_push(T, size_of(T), align_of(T), id, loc)
+	return (^T)(ptr)
+}
+
 _element_attach_after :: proc (el: ^Element, handle: Element_Handle) {
 
 	parent := element_parent(el)
