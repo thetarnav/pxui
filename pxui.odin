@@ -2,7 +2,6 @@ package pxui
 
 import "base:runtime"
 
-import "core:slice"
 import "core:io"
 import "core:strings"
 import "core:mem"
@@ -67,17 +66,22 @@ Frame_Input :: struct {
 	time:          int,
 }
 
+@(private)
+ELEMENT_CAPACITY :: 10000
+
 Context :: struct {
 	allocator:         mem.Allocator,
-
-	elements:          hm.Static_Handle_Map(10000, Element, Element_Handle),
+	elements:          hm.Static_Handle_Map(ELEMENT_CAPACITY, Element, Element_Handle),
 	element_curr:      Element_Handle,
 	element_root:      Element_Handle,
+	match_next:        [ELEMENT_CAPACITY]Element_Handle, // per-parent previous-sibling cursor
 
-	draw_reqs_prev:    []Draw_Request, // Used for memoized elements; copied from draw_reqs at the start of a frame
+	draw_reqs_prev:    [dynamic]Draw_Request, // Used for memoized elements; rotated at frame begin
 	draw_reqs:         [dynamic]Draw_Request,
 
 	animations:        hm.Static_Handle_Map(1000, Animation, Animation_Handle),
+	frame_anims:       [dynamic]Animation_Frame_Data,
+	frame_anims_prev:  [dynamic]Animation_Frame_Data,
 
 	using frame_input: Frame_Input,
 	pointer:           Pointer_State,
@@ -111,9 +115,7 @@ Element_Frame_Input :: struct {
 	cleanup:      proc (),
 	subtree:      proc (),
 
-	anims_exit:   [Animation_Property]Animation_Exit_Req,
-
-	transition:   [Animation_Property]Transition,
+	anim_frame:   u32, // 1-based index into the sparse animation inputs; 0 means no animation inputs
 }
 
 // Element data derived from inputs, layout, etc.
@@ -184,6 +186,9 @@ init :: proc (allocator := context.allocator) {
 	ctx.allocator = allocator
 
 	ctx.draw_reqs         = make([dynamic]Draw_Request, allocator)
+	ctx.draw_reqs_prev    = make([dynamic]Draw_Request, allocator)
+	ctx.frame_anims       = make([dynamic]Animation_Frame_Data, allocator)
+	ctx.frame_anims_prev  = make([dynamic]Animation_Frame_Data, allocator)
 	ctx.pointer.queued    = make([dynamic]Pointer_Event, allocator)
 	ctx.pointer.delivered = make([dynamic]Pointer_Delivery, allocator)
 
@@ -202,6 +207,9 @@ shutdown :: proc () {
 		_element_destroy(el)
 	}
 	delete(ctx.draw_reqs)
+	delete(ctx.draw_reqs_prev)
+	delete(ctx.frame_anims)
+	delete(ctx.frame_anims_prev)
 	delete(ctx.pointer.queued)
 	delete(ctx.pointer.delivered)
 	ctx = {}
@@ -216,10 +224,22 @@ _element_push :: proc (type: typeid, type_size, type_align: int, user_id: u64, l
 	el: ^Element
 
 	search: {
-		// Search for matching child from previous frame
-		// TODO: this search could probably be optimized
-
-		child_id := parent.last_frame.child_first
+		// Only skip the matched prefix; out-of-order and duplicate IDs still
+		// search the remaining siblings for the first unmatched element.
+		cursor := &ctx.match_next[parent.handle.idx]
+		child_id := cursor^
+		for child in element_get(child_id) {
+			if !child._found {
+				if child.hash == hash {
+					cursor^ = child.last_frame.next
+					el = child
+					break search
+				}
+				break
+			}
+			child_id = child.last_frame.next
+			cursor^ = child_id
+		}
 		for child in element_get(child_id) {
 			defer child_id = child.last_frame.next
 
@@ -232,9 +252,8 @@ _element_push :: proc (type: typeid, type_size, type_align: int, user_id: u64, l
 
 		// Not found—create a new element
 
-		// TODO: use pool/arena for state to keep memory continious
 		bytes, alloc_err := runtime.mem_alloc(type_size, type_align, allocator=ctx.allocator)
-		assert(alloc_err == nil)
+		assert(alloc_err == .None)
 
 		handle, add_ok := hm.add(&ctx.elements, Element{
 			type     = type,
@@ -247,6 +266,7 @@ _element_push :: proc (type: typeid, type_size, type_align: int, user_id: u64, l
 		})
 		// TODO: how to handle errors?
 		assert(add_ok)
+		ctx.match_next[handle.idx] = {}
 		el = element_get_assert(handle)
 	}
 
@@ -376,7 +396,7 @@ _element_destroy :: proc (el: ^Element) {
 
 	// Free data
 	delete(el.memos)
-	free(el.data_ptr)
+	free(el.data_ptr, ctx.allocator)
 
 	// Remove any pending animations
 	for a in el.anims {
@@ -464,6 +484,11 @@ _element_copy_last_frame_data :: proc (el: ^Element) {
 
 	// Copy prev frame input data
 	el.input = el.last_frame.input
+	if el.anim_frame != 0 {
+		// These indices refer to different buffers. Exit replay mutates the copy.
+		append(&ctx.frame_anims, ctx.frame_anims_prev[el.anim_frame-1])
+		el.anim_frame = u32(len(ctx.frame_anims))
+	}
 
 	// Copy draw requests from previous frame
 	// Ignoring the ones from layout/effect callbacks
@@ -492,16 +517,20 @@ frame_begin :: proc () {
 	_pointer_frame_begin()
 
 	it := hm.iterator_make(&ctx.elements)
-	for el, _ in hm.iterate(&it) {
+	for el, handle in hm.iterate(&it) {
+		ctx.match_next[handle.idx] = el.child_first
 		el.last_frame, el.frame = el.frame, {}
 	}
 
-	// TODO: instead of copying could use two dynamic arrays and frame count % 2
-	ctx.draw_reqs_prev = slice.clone(ctx.draw_reqs[:], context.temp_allocator)
+	ctx.draw_reqs_prev, ctx.draw_reqs = ctx.draw_reqs, ctx.draw_reqs_prev
 	clear(&ctx.draw_reqs)
+	ctx.frame_anims_prev, ctx.frame_anims = ctx.frame_anims, ctx.frame_anims_prev
+	clear(&ctx.frame_anims)
 
 	root := element_root()
 	root._found = true
+	// The root is never pushed, so reset its memos here.
+	for &m in root.memos do m._found = false
 }
 
 frame_end :: proc () {

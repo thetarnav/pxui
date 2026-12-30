@@ -29,6 +29,21 @@ Transition :: struct {
 }
 DEFAULT_TRANSITION :: Transition{200, .Sine_In_Out}
 
+@(private)
+Animation_Frame_Data :: struct {
+	exit:       [Animation_Property]Animation_Exit_Req,
+	transition: [Animation_Property]Transition,
+}
+
+@(private)
+_frame_animation_input :: proc (el: ^Element) -> ^Animation_Frame_Data {
+	if el.anim_frame == 0 {
+		append(&ctx.frame_anims, Animation_Frame_Data{})
+		el.anim_frame = u32(len(ctx.frame_anims))
+	}
+	return &ctx.frame_anims[el.anim_frame-1]
+}
+
 _element_animate_props :: proc (el: ^Element, loc := #caller_location) {
 	for prop in ([?]Animation_Property{.opacity}) {
 		value: Sizing
@@ -44,7 +59,9 @@ _element_animate_layout :: proc (el: ^Element, loc := #caller_location) {
 
 }
 _element_animate_exit :: proc (el: ^Element) {
-	for &ae, prop in el.anims_exit do if ae != {} {
+	if el.anim_frame == 0 do return
+	input := &ctx.frame_anims[el.anim_frame-1]
+	for &ae, prop in input.exit do if ae != {} {
 
 		if ae.sheduled {
 			if _, running := hm.get(&ctx.animations, el.anims[prop]); !running {
@@ -63,12 +80,14 @@ _element_animate_exit :: proc (el: ^Element) {
 			case .top:     el.pos.y  = ae.value
 			case .opacity: el.transparency = 1.0 - ae.value.(f32)
 			}
-			el.transition[prop] = ae.transition
+			input.transition[prop] = ae.transition
 		}
 	}
 }
 _element_has_exit_animations :: proc (el: ^Element) -> bool {
-	for ae in el.last_frame.anims_exit {
+	idx := el.last_frame.anim_frame
+	if idx == 0 do return false
+	for ae in ctx.frame_anims_prev[idx-1].exit {
 		if ae != {} do return true
 	}
 	return false
@@ -91,7 +110,8 @@ animation_update :: proc (h: Animation_Handle, el: ^Element, prop: Animation_Pro
 
 	h := h
 
-	transition := el.transition[prop]
+	transition: Transition
+	if el.anim_frame != 0 do transition = ctx.frame_anims[el.anim_frame-1].transition[prop]
 
 	if (h == {} && transition.time == 0) || is_init(el) {
 		return {}, false
@@ -174,12 +194,12 @@ animation_value_get_prev :: proc (el: ^Element, prop: Animation_Property) -> Siz
 
 animate_exit :: proc (prop: Animation_Property, value: Sizing, h: Element_Handle = {}, loc := #caller_location) {
 	el := element_get_or_curr(h, loc)
-	el.anims_exit[prop] = Animation_Exit_Req{value, {200, .Linear}, false}
+	_frame_animation_input(el).exit[prop] = Animation_Exit_Req{value, {200, .Linear}, false}
 }
 
 transition_set :: proc (prop: Animation_Property, transition: Transition = DEFAULT_TRANSITION, h: Element_Handle = {}, loc := #caller_location) {
 	el := element_get_or_curr(h, loc)
-	el.transition[prop] = transition
+	_frame_animation_input(el).transition[prop] = transition
 }
 transition :: proc (prop: Animation_Property,
                     time: int = DEFAULT_TRANSITION.time,
@@ -189,8 +209,9 @@ transition :: proc (prop: Animation_Property,
 
 transition_all_set :: proc (transition: Transition = DEFAULT_TRANSITION, h: Element_Handle = {}, loc := #caller_location) {
 	el := element_get_or_curr(h, loc)
+	input := _frame_animation_input(el)
 	#unroll for prop in Animation_Property {
-		el.transition[prop] = transition
+		input.transition[prop] = transition
 	}
 }
 transition_all :: proc (time: int = DEFAULT_TRANSITION.time,

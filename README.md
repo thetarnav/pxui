@@ -12,7 +12,7 @@ Use `pointer_capture_button(.Left)` to let a thumb own a press over its decorati
 
 The Karl2D example uses snapshots: it supplies `mouse_pos` and `mouse_down` through `frame_set_input`, without pushing events. PxUI compares each sample with the previous one and still routes a drag to its owner. For example, if the button is up at frame A, you press **and release** it over a button before frame B, and it is up again at frame B, the snapshots are `up → up`: PxUI sees no click. With `pointer_push`, PxUI receives both `Down` and `Up` and reports the click in frame B. Both modes also run through the same headless suite (`make test`). Once `pointer_push` is used, do not mix it with button snapshots.
 
-See [Pointer input and capture](docs/pointer.md) for the routing model and procedure reference, and [Contributing](CONTRIBUTING.md) for the public API boundary.
+See [Pointer input and capture](docs/pointer.md) for the routing model, [Performance](docs/performance.md) for benchmark results and storage decisions, and [Contributing](CONTRIBUTING.md) for the public API boundary.
 
 ## Overflow and clipping
 

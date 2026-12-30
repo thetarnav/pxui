@@ -1,6 +1,6 @@
 .PHONY: run debug run-karl2d build-debug-karl2d \
         run-cli \
-        check test test-verbose test-one \
+        check test test-verbose test-one bench \
         clean
 
 
@@ -64,6 +64,12 @@ test-one:
 		 -define:ODIN_TEST_NAMES=$(TEST_NAME) \
 		 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true \
 		 -define:ODIN_TEST_THREADS=1
+
+# Run the headless CPU frame-time benchmarks (no renderer needed).
+bench:
+	mkdir -p build
+	odin run benchmarks/frame -o:speed -out:build/bench-frame
+	odin run benchmarks/siblings -o:speed -out:build/bench-siblings
 
 clean:
 	rm -f pxui_example pxui_cli pxui_karl2d
