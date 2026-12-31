@@ -55,7 +55,7 @@ panel_begin :: proc (#any_int id: u64 = 0, loc := #caller_location) {
 	element_push(Panel, id, loc)
 }
 panel_end :: proc (#any_int id: u64 = 0, loc := #caller_location) {
-	assert(element_hash(typeid_of(Panel), id) == element_curr().hash, loc=loc)
+	assert(element_matches(Panel, id, loc=loc), loc=loc)
 	element_pop()
 }
 @(deferred_in=panel_end)

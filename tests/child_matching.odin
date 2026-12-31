@@ -4,6 +4,39 @@ import "core:testing"
 import px ".."
 
 @(test)
+test_colliding_sibling_hashes_keep_separate_state :: proc (t: ^testing.T) {
+	A :: distinct int
+	B :: distinct int
+	// The numeric hash starts with XOR. Swap the type values into the
+	// user IDs to produce equal hashes for two different keys.
+	a_id := transmute(u64)typeid_of(B)
+	b_id := transmute(u64)typeid_of(A)
+	testing.expect(t, a_id != b_id && a_id != 0 && b_id != 0)
+	px.init()
+	defer px.shutdown()
+
+	px.frame_begin()
+	px.element_push(A, a_id)^ = 11
+	a: px.Element_Handle = px.element_curr()
+	px.element_pop()
+	px.element_push(B, b_id)^ = 22
+	b: px.Element_Handle = px.element_curr()
+	px.element_pop()
+	px.frame_end()
+
+	px.frame_begin()
+	state_b := px.element_push(B, b_id)
+	testing.expect_value(t, px.element_curr().handle, b)
+	testing.expect_value(t, state_b^, B(22))
+	px.element_pop()
+	state_a := px.element_push(A, a_id)
+	testing.expect_value(t, px.element_curr().handle, a)
+	testing.expect_value(t, state_a^, A(11))
+	px.element_pop()
+	px.frame_end()
+}
+
+@(test)
 test_reordered_duplicate_children_reuse_first_unmatched_state :: proc (t: ^testing.T) {
 	State :: distinct int
 	px.init()

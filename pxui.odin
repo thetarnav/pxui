@@ -157,7 +157,6 @@ Element :: struct {
 	type:          typeid,               // data_ptr type
 	id:            u64,
 	loc:           Source_Code_Location, // element_push call location
-	hash:          u64,                  // type + user id
 	data_ptr:      rawptr,               // ptr to user component state
 
 	using handle:  Element_Handle,       // self
@@ -219,7 +218,6 @@ shutdown :: proc () {
 @private
 _element_push :: proc (type: typeid, type_size, type_align: int, user_id: u64, loc := #caller_location) -> (state: rawptr)
 {
-	hash   := element_hash(type, user_id)
 	parent := element_curr(loc)
 	el: ^Element
 
@@ -230,7 +228,7 @@ _element_push :: proc (type: typeid, type_size, type_align: int, user_id: u64, l
 		child_id := cursor^
 		for child in element_get(child_id) {
 			if !child._found {
-				if child.hash == hash {
+				if child.type == type && child.id == user_id {
 					cursor^ = child.last_frame.next
 					el = child
 					break search
@@ -243,7 +241,7 @@ _element_push :: proc (type: typeid, type_size, type_align: int, user_id: u64, l
 		for child in element_get(child_id) {
 			defer child_id = child.last_frame.next
 
-			if child.hash == hash && !child._found {
+			if child.type == type && child.id == user_id && !child._found {
 				// Found matching child
 				el = child
 				break search
@@ -257,8 +255,7 @@ _element_push :: proc (type: typeid, type_size, type_align: int, user_id: u64, l
 
 		handle, add_ok := hm.add(&ctx.elements, Element{
 			type     = type,
-			hash     = hash,
-			id       = user_id,
+				id       = user_id,
 			loc      = loc,
 			memos    = make([dynamic]Memo, allocator=ctx.allocator),
 			parent   = parent.handle,
@@ -858,12 +855,6 @@ element_get_assert :: #force_inline proc (handle: Element_Handle, loc := #caller
 element_get_or_curr :: #force_inline proc (h: Element_Handle = {}, loc := #caller_location) -> ^Element {
 	h := ctx.element_curr if h == {} else h
 	return element_get_assert(h, loc)
-}
-
-@(require_results)
-element_hash :: proc (T: typeid, user_id: u64 = 0) -> u64 {
-	type_id := transmute(u64)T
-	return hash_combine(type_id, user_id) if user_id > 0 else type_id
 }
 
 element_display_write  :: proc (i: ^int, buf: []byte, el: ^Element, loc := #caller_location) -> bool {
