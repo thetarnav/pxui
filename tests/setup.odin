@@ -61,7 +61,7 @@ layout_tree :: proc () -> string {
 		} else {
 			buf: [256]byte
 			written: int
-			if runtime.write_typeid(&written, buf[:], el.type) {
+			if runtime.write_typeid(&written, buf[:], px.element_key(el).type) {
 				strings.write_bytes(sb, buf[:written])
 			} else {
 				strings.write_string(sb, "<unknown type>")

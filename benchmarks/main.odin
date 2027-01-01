@@ -20,7 +20,7 @@ Options :: struct {
 	churn:             Churn_Selection        `usage:"Frame scenario: stable, churn, or both"`,
 	transition_stride: int                    `usage:"Frame scenario: declare a width transition every N leaves (0 disables them)"`,
 	siblings:          int                    `usage:"Sibling scenario: number of root siblings (1..4999)"`,
-	pattern:           Sibling_Pattern        `usage:"Sibling scenario: ordered, reversed, churn, or all"`,
+	pattern:           Sibling_Pattern        `usage:"Sibling scenario: ordered, reversed, churn, tail, middle, or all"`,
 }
 
 bench_defaults :: proc () -> Options {

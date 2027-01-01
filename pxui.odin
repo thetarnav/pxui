@@ -71,9 +71,12 @@ ELEMENT_CAPACITY :: 10000
 
 Context :: struct {
 	allocator:         mem.Allocator,
+
 	elements:          hm.Static_Handle_Map(ELEMENT_CAPACITY, Element, Element_Handle),
 	element_curr:      Element_Handle,
 	element_root:      Element_Handle,
+	element_keys:      [ELEMENT_CAPACITY]Element_Key,
+
 	match_next:        [ELEMENT_CAPACITY]Element_Handle, // per-parent previous-sibling cursor
 
 	draw_reqs_prev:    [dynamic]Draw_Request, // Used for memoized elements; rotated at frame begin
@@ -154,8 +157,6 @@ Element_Frame_Data :: struct {
 // Internal state for each element node.
 // Stored in `ctx.elements`
 Element :: struct {
-	type:          typeid,               // data_ptr type
-	id:            u64,
 	loc:           Source_Code_Location, // element_push call location
 	data_ptr:      rawptr,               // ptr to user component state
 
@@ -171,6 +172,7 @@ Element :: struct {
 	anims:         [Animation_Property]Animation_Handle,
 }
 Element_Handle :: struct {idx, gen: u32} // index to `ctx.elements`
+Element_Key :: struct {type: typeid, user: u64}
 
 Memo :: struct {
 	id:       u64,
@@ -219,6 +221,7 @@ shutdown :: proc () {
 _element_push :: proc (type: typeid, type_size, type_align: int, user_id: u64, loc := #caller_location) -> (state: rawptr)
 {
 	parent := element_curr(loc)
+	key := Element_Key{type, user_id}
 	el: ^Element
 
 	search: {
@@ -228,7 +231,7 @@ _element_push :: proc (type: typeid, type_size, type_align: int, user_id: u64, l
 		child_id := cursor^
 		for child in element_get(child_id) {
 			if !child._found {
-				if child.type == type && child.id == user_id {
+				if ctx.element_keys[child_id.idx] == key {
 					cursor^ = child.last_frame.next
 					el = child
 					break search
@@ -241,8 +244,7 @@ _element_push :: proc (type: typeid, type_size, type_align: int, user_id: u64, l
 		for child in element_get(child_id) {
 			defer child_id = child.last_frame.next
 
-			if child.type == type && child.id == user_id && !child._found {
-				// Found matching child
+			if ctx.element_keys[child_id.idx] == key && !child._found {
 				el = child
 				break search
 			}
@@ -254,8 +256,6 @@ _element_push :: proc (type: typeid, type_size, type_align: int, user_id: u64, l
 		assert(alloc_err == .None)
 
 		handle, add_ok := hm.add(&ctx.elements, Element{
-			type     = type,
-				id       = user_id,
 			loc      = loc,
 			memos    = make([dynamic]Memo, allocator=ctx.allocator),
 			parent   = parent.handle,
@@ -263,6 +263,7 @@ _element_push :: proc (type: typeid, type_size, type_align: int, user_id: u64, l
 		})
 		// TODO: how to handle errors?
 		assert(add_ok)
+		ctx.element_keys[handle.idx] = key
 		ctx.match_next[handle.idx] = {}
 		el = element_get_assert(handle)
 	}
@@ -519,8 +520,8 @@ frame_begin :: proc () {
 
 	_pointer_frame_begin()
 
-	it := hm.iterator_make(&ctx.elements)
-	for el, handle in hm.iterate(&it) {
+
+	for it := hm.iterator_make(&ctx.elements); el, handle in hm.iterate(&it) {
 		ctx.match_next[handle.idx] = el.child_first
 		el.last_frame, el.frame = el.frame, {}
 	}
@@ -857,16 +858,24 @@ element_get_or_curr :: #force_inline proc (h: Element_Handle = {}, loc := #calle
 	return element_get_assert(h, loc)
 }
 
+// Get a live element's key after validating the handle generation.
+@(require_results)
+element_key :: proc (h: Element_Handle = {}, loc := #caller_location) -> Element_Key {
+	el := element_get_or_curr(h, loc)
+	return ctx.element_keys[el.handle.idx]
+}
+
 element_display_write  :: proc (i: ^int, buf: []byte, el: ^Element, loc := #caller_location) -> bool {
 	assert(el != nil, "Expected an element to format", loc=loc)
 
+	if !hm.is_valid(ctx.elements, el.handle) do return false
+	key := ctx.element_keys[el.handle.idx]
 	_ = runtime.write_rune(i, buf, '<') or_return
+	runtime.write_typeid(i, buf, key.type) or_return
 
-	runtime.write_typeid(i, buf, el.type) or_return
-
-	if el.id != 0 {
+	if key.user != 0 {
 		runtime.write_string(i, buf, " id=") or_return
-		runtime.write_u64(i, buf, el.id) or_return
+		runtime.write_u64(i, buf, key.user) or_return
 	}
 
 	if el.loc != {} {
@@ -904,7 +913,7 @@ element_print :: proc (el: ^Element, loc := #caller_location) {
 @(require_results)
 element_state_safe :: proc ($T: typeid, h: Element_Handle = {}, loc := #caller_location) -> (^T, bool) {
 	el := element_get_or_curr(h, loc)
-	if el.type == typeid_of(T) {
+	if ctx.element_keys[el.handle.idx].type == typeid_of(T) {
 		return (^T)(el.data_ptr), true
 	}
 	return nil, false
@@ -937,7 +946,8 @@ element_lookup_state :: proc ($T: typeid, h: Element_Handle = {}, loc := #caller
 @(require_results)
 element_matches :: proc ($T: typeid, id: Maybe(u64) = nil, h: Element_Handle = {}, loc := #caller_location) -> bool {
 	el := element_get_or_curr(h, loc)
-	return el.type == typeid_of(T) && (id == nil || el.id == id.?)
+	key := ctx.element_keys[el.handle.idx]
+	return key.type == typeid_of(T) && (id == nil || key.user == id.?)
 }
 
 @(require_results)
@@ -992,7 +1002,7 @@ _find_child_by_typeid :: proc (type: typeid, el: ^Element) -> (^Element, bool) {
 	child_id := el.child_first
 	for child in element_get(child_id) {
 		defer child_id = child.next
-		if child.type == type do return child, true
+		if ctx.element_keys[child_id.idx].type == type do return child, true
 	}
 	return {}, false
 }

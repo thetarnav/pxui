@@ -150,6 +150,82 @@ First invocation of each binary from one alternated run, whole-frame µs; the re
 | 7,921 | no | 6,275.3 | 6,632.6 | 5,824.8 | 5,772.0 |
 | 7,921 | yes | 8,078.0 | 8,120.2 | 7,833.0 | 7,587.1 |
 
+## Adaptive sibling index (archived experiment)
+
+The indexed matchers are preserved on `experiment/indexed-sibling-matching`; the main engine uses the exact-key linear scan. The measurements below are historical comparisons, not current defaults.
+
+Compared `f737bbc` with hash-plus-exact matching, exact scanning, a sorted fallback, and a hash-index fallback at three probe budgets. All variants used identical fixtures, `-o:speed -define:PXUI_ENABLE_TRACE=true`, Odin `dev-2026-12:0cb00f889`, Linux amd64, and CPU 3 on an i5-8265U. Each cell below is the median of six interleaved invocation means in µs (whole CPU frame); each invocation used `--frames 60 --warmup 20 --trials 3`. The cases were `siblings --siblings 32` (ordered and reversed), `siblings --siblings 128 --pattern reversed`, `siblings --siblings 1200` (all patterns), and `frame --groups 50`. No GPU or real application logic is included.
+
+| Workload | Original | Hash + exact check | Exact scan | Sorted fallback | Hash index, 128 | Hash index, 768 | Hash index, 2048 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 32 ordered | 11.22 | 10.67 | 10.76 | 10.90 | 10.75 | 11.06 | 11.58 |
+| 32 reversed | 12.71 | 13.05 | 12.60 | 12.29 | 12.88 | 12.71 | 12.39 |
+| 128 reversed | 60.50 | 59.68 | 60.31 | 37.74 | 36.76 | 38.66 | 43.35 |
+| 1,200 ordered | 264.58 | 267.13 | 262.75 | 265.87 | 265.36 | 265.89 | 262.19 |
+| 1,200 reversed | 6,672.86 | 6,611.69 | 7,611.67 | 466.08 | 371.14 | 373.15 | 387.34 |
+| 1,200, all IDs replaced every third frame | 11,252.04 | 11,076.83 | 12,261.30 | 470.60 | 434.35 | 425.88 | 438.92 |
+| 1,651 grouped, stable | 430.48 | 445.30 | 428.52 | 441.12 | 440.05 | 436.57 | 444.99 |
+| 1,651 grouped, 25% leaf churn | 641.02 | 653.58 | 636.01 | 589.12 | 637.41 | 649.87 | 654.14 |
+
+Exact comparison prevents a numeric hash collision from aliasing distinct component state. The adaptive matcher no longer needs `Element.hash` or `element_hash`; those internals were subsequently removed. A cached-hash reject alone did not address the scan cost. The sorted fallback (built after eight cursor misses, binary search over stable duplicate runs) won on grouped churn, but the hash index won on wide churn and reversal. The 768-probe budget avoids indexing 32-sibling lists and lands close to the 128-probe variant on wide reversal; the small stable-frame differences are within observed run-to-run variation. For 1,200 reversed siblings, build alone was 6,436 → 156 µs; whole-frame ranges were 6,646–6,772 → 369–384 µs. For wide churn, whole-frame ranges were 11,197–11,324 → 415–432 µs. These are synthetic stress cases, not application-wide speedups.
+
+The index is filled only on a cursor miss after that parent has spent its scan budget. It stores exact keys and queues in old sibling order, skipping entries already claimed by cursor matching or memo replay. Extra fixed overhead is 20,000 bytes for probe counters per context, plus lazily allocated map and queue backing that is reused across frames and freed at shutdown.
+
+### Array reconciliation and PxUI's streaming builder
+
+- [Solid main `mapArray`](https://github.com/solidjs/solid/blob/main/packages/signals/src/map.ts) trims equal prefixes and suffixes, fast-paths unchanged lists, tries ordered removal without a map, and has a bounded lookahead path for small moves in large identity-keyed lists. The small-move path falls back when duplicate keys make positional pairing ambiguous. General matching indexes only the changed window.
+- [Solid 1.9.16 `mapArray`](https://github.com/solidjs/solid/blob/v1.9.16/packages/solid/src/reactive/array.ts) trims both ends and maps remaining new keys to chains of new positions. The old array consumes those chains in order, preserving occurrence order for duplicates within that window.
+- [DOM Expressions `reconcileArrays`](https://github.com/ryansolid/dom-expressions/blob/main/packages/dom-expressions/src/reconcile.js) handles head/tail matches, exhausted-side inserts/removals, and crossed head/tail swaps before building a node-to-position map. Its run-length heuristic is about reducing DOM operations after node identity is known, not deciding which widget gets retained state.
+
+These functions have both complete arrays before matching. PxUI returns typed state from each `element_push`, before the rest of the new siblings have been declared. It already gets the ordered prefix, tail append, and tail removal without an index. Borrowing suffix matching directly would change semantics: old `[A₁, B, A₂]` → new `[B, A]` would keep `A₂` with a suffix match, whereas PxUI keeps `A₁`. A compact array of **old** sibling keys could still be tried as an internal scan optimization, provided it preserves first-unmatched order and checks memo claims. The CLI results below do not justify adding that storage on their own.
+
+### CLI example trace
+
+Used the actual `example/cli` host, with identical commands and `-o:speed -define:PXUI_ENABLE_TRACE=true` across all three builds. CPU 3 on the same host as above; medians of six interleaved invocation means in µs. Figures include startup frames traced by the CLI but not startup outside `app.frame()`. The CLI runs the builders and layout, including layout-time subtrees, without generating renderer commands or submitting GPU work.
+
+| Workload | Original frame | Adaptive, hash field retained | Adaptive, hash field removed | Final `ui()` | Final `Frame End` |
+|---|---:|---:|---:|---:|---:|
+| Tab 1, stable | 55.07 | 52.72 | 53.66 | 13.06 | 34.87 |
+| Tab 3, idle | 30.88 | 31.07 | 31.41 | 4.58 | 22.13 |
+| Tab 3, scrolling | 33.79 | 33.84 | 34.49 | 4.73 | 24.33 |
+
+Invocation ranges overlapped on every workload; these traces do not establish a speedup or a regression. A separate diagnostic build traced the fallback and index-build calls: 0, 1, and 12,481 fallback calls respectively; **zero index builds** in all three. The scroll replay moved the virtual row window, but only 11–12 rows were built per frame in that window. As a positive control, the same diagnostic overlay registered two index builds in two measured frames of the 1,200-sibling reversal fixture. Diagnostic timing is not included in the comparison above.
+
+To reproduce, build with `odin build example/cli -o:speed -define:PXUI_ENABLE_TRACE=true -out:build/cli`. All scenarios start with `resize 500 420`. For tab 1, issue `run 2000` then `quit`. For tab 3, issue `mouse 83 18`, `run`, `press`, `run`, `release`, `run 2`, `find Virtual_Stack`, and `mouse 100 170`. Then issue `run 2000` for idle, or repeat `wheel 0 -20`, `run 25`, `wheel 0 20`, `run 25` forty times for scrolling. End with `quit` to flush the trace summary.
+
+### Packed element keys
+
+Moved `(typeid, user_id)` out of `Element` into a fixed slot-indexed array. This changes neither the sibling search nor the duplicate order. The scan still reads the element for the old sibling link and claim flag, so the benchmark measures the combined effect of denser key storage and a smaller `Element` stride, not isolated key lookup or cache misses.
+
+Same trace-enabled `-o:speed` builds and CPU 3 as above. Each synthetic cell is the median of six alternating invocation means (`--frames 60 --warmup 20 --trials 3`). Times are µs; each cell is inline keys → packed keys.
+
+| Workload | Scan: Build / Frame | Sorted: Build / Frame | Hash index: Build / Frame |
+|---|---:|---:|---:|
+| 1,200 ordered | 43.68 → 44.05 / 259.55 → 256.22 | 42.77 → 44.30 / 257.26 → 259.53 | 44.25 → 44.41 / 263.62 → 260.59 |
+| 1,200 reversed | 7,062 → 6,020 / 7,284 → 6,244 | 222.11 → 203.17 / 430.83 → 408.06 | 149.31 → 149.08 / 365.88 → 357.08 |
+| 1,200 churn | 11,507 → 10,173 / 11,781 → 10,447 | 197.38 → 189.59 / 435.27 → 422.20 | 174.52 → 174.73 / 418.22 → 408.35 |
+
+The grouped workloads did not show a matching improvement. CLI Tab 1 (`resize 500 420`, `run 5000`, `quit`) was 52.77 → 52.50 µs/frame with overlapping ranges. The clear build-time gains were wide scans (15% reversal, 12% churn) and sorted reversal (9%); the hash fallback's build times were flat.
+
+### Linear scan layout experiment
+
+Compared the current packed `{type, user}` keys with three scratch variants of `scan`: separate type/ID columns (`#soa`); a 16-byte slot row with old next handle, generation and claimed flag (keys stay separate); and a 32-byte slot row that also duplicates the key. Both row variants leave the ordered cursor unchanged. The fallback checks generation in the row and resolves a full `Element` only on a hit, so the comparison captures the combined effect of smaller scan records and avoiding full-element lookup on misses. Rows are snapshotted at frame start, updated on claim and memo replay, and invalidated on destruction. The separate links and combined rows cost 160 KB and 320 KB per context, respectively, in these prototypes.
+
+Odin `dev-2026-12:0cb00f889`, Linux amd64, i5-8265U, CPU 3, `-o:speed`, trace enabled, exact linear fallback in all builds. Median of eight interleaved invocation means in µs; synthetic runs used `--frames 60 --warmup 20 --trials 3`. All variants passed the 63-test suite and the benchmark state assertions.
+
+| Workload / phase | Packed keys baseline | Type/ID columns | Compact links | Compact links + keys |
+|---|---:|---:|---:|---:|
+| 1,200 ordered / frame | 255.70 | 258.21 | 255.54 | 263.49 |
+| 1,200 reversed / build | 6,039.23 | 5,950.52 | 2,048.68 | 2,087.52 |
+| 1,200 reversed / frame | 6,257.67 | 6,172.64 | 2,271.59 | 2,309.90 |
+| 1,200 churn / build | 10,260.57 | 10,125.28 | 2,793.39 | 2,844.69 |
+| 1,651 grouped stable / frame | 424.30 | 417.26 | 424.69 | 427.71 |
+| 1,651 grouped churn / build | 267.35 | 271.01 | 228.64 | 231.79 |
+| 1,651 grouped churn / frame | 627.62 | 626.12 | 585.76 | 593.43 |
+| CLI Tab 1 stable / frame | 52.64 | 52.78 | 53.21 | 53.07 |
+
+Compact links are the strongest candidate for retaining a linear fallback: 66% less build time on wide reversal and 73% less on wide churn. Copying keys into the traversal rows did not improve on separate compact links. The links variant moved some work to Frame Begin (51.55 → 55.03 µs in grouped stable) and showed no stable-CLI gain. This does not change quadratic scan complexity or establish a win for the default hash fallback, which was not tested here. The prototypes were not applied to the engine.
+
 ## How to compare cumulative changes
 
 Build the same [`benchmarks/`](../benchmarks/README.md) sources against each engine revision with `-o:speed`. Compare the original revision, the draw-only change, and the combined candidate with the same compiler, affinity and fixture. Alternate execution order, keep phase and whole-frame numbers separate, and record stable and churned cases separately. Use the external test package for memo, cleanup, and allocator correctness; use a real host workload before generalizing the synthetic frame numbers. Hardware cache counters were not collected in these runs.

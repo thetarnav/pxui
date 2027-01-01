@@ -15,11 +15,14 @@ test_element_display_formats_the_supplied_element :: proc (t: ^testing.T) {
 	}
 	{px.panel(456)
 		standalone := target^
-		standalone.handle = {}
 		text, ok := px.element_display_string(&standalone, context.temp_allocator)
 		testing.expect(t, ok)
 		testing.expect(t, strings.contains(text, "id=123"))
 		testing.expect(t, !strings.contains(text, "id=456"))
+
+		standalone.handle = {}
+		_, has_key := px.element_display_string(&standalone, context.temp_allocator)
+		testing.expect(t, !has_key)
 	}
 	px.frame_end()
 }

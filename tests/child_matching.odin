@@ -93,3 +93,53 @@ test_child_matching_skips_duplicate_replayed_by_memo :: proc (t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+test_wide_reorder_preserves_duplicate_and_replayed_state :: proc (t: ^testing.T) {
+	State :: distinct int
+	Count :: 256
+	px.init()
+	defer px.shutdown()
+
+	replayed, first, second: px.Element_Handle
+	for frame in 0..<2 {
+		px.frame_begin()
+		for i in 1..=(Count-frame) {
+			// Leave the first old child unmatched in frame 2, forcing
+			// the duplicate lookups below through the fallback too.
+			id := i if frame == 0 else Count+1-i
+			state := px.element_push(State, id)
+			testing.expect_value(t, state^, 0 if frame == 0 else State(id))
+			state^ = State(id)
+			px.element_pop()
+		}
+		if px.memo_begin(1) {
+			testing.expect_value(t, frame, 0)
+			px.element_push(State)^ = -1
+			replayed = px.element_curr()
+			px.element_pop()
+		}
+		px.memo_end(1)
+
+		state := px.element_push(State)
+		if frame == 0 do first = px.element_curr()
+		testing.expect_value(t, px.element_curr().handle, first)
+		testing.expect_value(t, state^, 0 if frame == 0 else -2)
+		state^ = -2
+		px.element_pop()
+
+		state = px.element_push(State)
+		if frame == 0 do second = px.element_curr()
+		testing.expect_value(t, px.element_curr().handle, second)
+		testing.expect_value(t, state^, 0 if frame == 0 else -3)
+		state^ = -3
+		px.element_pop()
+
+		if frame == 1 {
+			testing.expect_value(t, px.element_push(State)^, 0)
+			px.element_pop()
+		}
+		px.frame_end()
+		testing.expect_value(t, px.element_state(State, replayed)^, -1)
+	}
+}
