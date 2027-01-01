@@ -78,6 +78,7 @@ Context :: struct {
 	element_keys:      [ELEMENT_CAPACITY]Element_Key,
 
 	match_next:        [ELEMENT_CAPACITY]Element_Handle, // per-parent previous-sibling cursor
+	match_fallback:    Match_Fallback_State,
 
 	draw_reqs_prev:    [dynamic]Draw_Request, // Used for memoized elements; rotated at frame begin
 	draw_reqs:         [dynamic]Draw_Request,
@@ -211,6 +212,9 @@ shutdown :: proc () {
 	delete(ctx.draw_reqs_prev)
 	delete(ctx.frame_anims)
 	delete(ctx.frame_anims_prev)
+	when MATCH_FALLBACK != .scan {
+		_match_fallback_shutdown()
+	}
 	delete(ctx.pointer.queued)
 	delete(ctx.pointer.delivered)
 	ctx = {}
@@ -241,12 +245,21 @@ _element_push :: proc (type: typeid, type_size, type_align: int, user_id: u64, l
 			child_id = child.last_frame.next
 			cursor^ = child_id
 		}
-		for child in element_get(child_id) {
-			defer child_id = child.last_frame.next
+		when MATCH_FALLBACK == .scan {
+			for child in element_get(child_id) {
+				defer child_id = child.last_frame.next
 
-			if ctx.element_keys[child_id.idx] == key && !child._found {
-				el = child
-				break search
+				if ctx.element_keys[child_id.idx] == key && !child._found {
+					el = child
+					break search
+				}
+			}
+		} else {
+			if child_id != {} {
+				if candidate := _match_child_fallback(parent.handle, child_id, key); candidate != nil {
+					el = candidate
+					break search
+				}
 			}
 		}
 
@@ -265,6 +278,9 @@ _element_push :: proc (type: typeid, type_size, type_align: int, user_id: u64, l
 		assert(add_ok)
 		ctx.element_keys[handle.idx] = key
 		ctx.match_next[handle.idx] = {}
+		when MATCH_FALLBACK != .scan {
+			_match_fallback_reset_parent(handle.idx)
+		}
 		el = element_get_assert(handle)
 	}
 
@@ -520,6 +536,9 @@ frame_begin :: proc () {
 
 	_pointer_frame_begin()
 
+	when MATCH_FALLBACK != .scan {
+		_match_fallback_reset()
+	}
 
 	for it := hm.iterator_make(&ctx.elements); el, handle in hm.iterate(&it) {
 		ctx.match_next[handle.idx] = el.child_first
